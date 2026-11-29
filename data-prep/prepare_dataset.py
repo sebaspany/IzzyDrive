@@ -287,6 +287,7 @@ def process_clip(
     frame_bar = tqdm(total=expected, desc=f"  {clip.name}", unit="frame", leave=False)
 
     frame_idx = 0
+    sampled = 0
     try:
         while True:
             if frame_idx % frame_step != 0:
@@ -300,6 +301,7 @@ def process_clip(
                 break
             timestamp = frame_idx / fps
             frame_bar.update(1)
+            sampled += 1
             stats[cls]["frames_sampled"] += 1
 
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
@@ -326,6 +328,10 @@ def process_clip(
     finally:
         frame_bar.close()
         cap.release()
+    if sampled == 0:
+        log.warning("SKIP clip %s: no frames could be decoded", clip_id)
+        stats[cls]["clips_failed"] += 1
+        return False
     stats[cls]["clips_processed"] += 1
     return True
 
