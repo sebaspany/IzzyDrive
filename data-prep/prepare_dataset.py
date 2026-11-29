@@ -217,15 +217,19 @@ def load_existing_labels(labels_path: Path, completed_path: Path) -> tuple[set[s
     Rows from clips that were interrupted mid-way (not listed in `completed_path`)
     are dropped from labels.csv so those clips are reprocessed from the start.
     """
-    completed: set[str] = set()
+    next_index: dict[str, int] = defaultdict(int)
+    rows: list[dict[str, str]] = []
+    if labels_path.is_file():
+        with labels_path.open(newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+
     if completed_path.is_file():
         completed = {line.strip() for line in completed_path.read_text(encoding="utf-8").splitlines() if line.strip()}
-    next_index: dict[str, int] = defaultdict(int)
-    if not labels_path.is_file():
-        return completed, next_index
-
-    with labels_path.open(newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
+    else:
+        completed = {row["source_clip"] for row in rows}
+        if rows:
+            log.warning("%s not found; treating every clip in %s as complete", completed_path, labels_path)
+            completed_path.write_text("".join(f"{clip}\n" for clip in sorted(completed)), encoding="utf-8")
     kept = [row for row in rows if row["source_clip"] in completed]
     if len(kept) != len(rows):
         dropped_clips = {row["source_clip"] for row in rows} - completed
