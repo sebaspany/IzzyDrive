@@ -235,10 +235,12 @@ def load_existing_labels(labels_path: Path, completed_path: Path) -> tuple[set[s
         dropped_clips = {row["source_clip"] for row in rows} - completed
         log.info("Dropping %d row(s) from %d unfinished clip(s); they will be reprocessed",
                  len(rows) - len(kept), len(dropped_clips))
-        with labels_path.open("w", newline="", encoding="utf-8") as f:
+        tmp_path = labels_path.with_suffix(".csv.tmp")
+        with tmp_path.open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=LABEL_COLUMNS)
             writer.writeheader()
             writer.writerows(kept)
+        tmp_path.replace(labels_path)
 
     pattern = re.compile(r"_(\d+)\.jpg$")
     for row in kept:
