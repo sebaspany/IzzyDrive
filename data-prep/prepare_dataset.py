@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 """Extract face crops from driver-vigilance video clips into a labelled image dataset.
 
-Expected source layout (e.g. the unzipped Kaggle dataset):
+Expected source layout (the unzipped UTA-RLDD Kaggle dataset):
 
     <source>/
-        alert/*.mp4
-        low_vigilant/*.mp4
-        drowsy/*.mp4
+        Folder1_part1/01_0.mp4, 01_5.mp4, 01_10.mp4, ...
+        Folder1_part2/...
+        ...
+        Folder4_part2/...
 
-Class folders may also be nested deeper inside <source>; the first directory
-found with each class name is used.
+<source> is searched recursively for .mp4 files. The class is taken from the
+trailing `_<number>` of each filename stem:
+
+    *_0.mp4  -> alert
+    *_5.mp4  -> low_vigilant
+    *_10.mp4 -> drowsy
+
+Videos with any other suffix are skipped with a warning.
 
 Output layout:
 
@@ -39,6 +46,8 @@ from PIL import Image
 from tqdm import tqdm
 
 CLASSES = ("alert", "low_vigilant", "drowsy")
+SUFFIX_TO_CLASS = {0: "alert", 5: "low_vigilant", 10: "drowsy"}
+CLASS_SUFFIX_PATTERN = re.compile(r"_(\d+)$")
 VIDEO_EXTENSIONS = {".mp4"}
 LABELS_FILENAME = "labels.csv"
 COMPLETED_CLIPS_FILENAME = "completed_clips.txt"
@@ -193,22 +202,21 @@ def crop_face(
 # --------------------------------------------------------------------------- #
 
 
-def find_class_dirs(source: Path) -> dict[str, Path]:
-    class_dirs: dict[str, Path] = {}
-    for cls in CLASSES:
-        direct = source / cls
-        if direct.is_dir():
-            class_dirs[cls] = direct
+def discover_clips(source: Path, max_clips: int | None) -> dict[str, list[Path]]:
+    """Group every video under `source` by the class encoded in its filename suffix."""
+    plan: dict[str, list[Path]] = {cls: [] for cls in CLASSES}
+    videos = sorted(p for p in source.rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS)
+    for clip in videos:
+        match = CLASS_SUFFIX_PATTERN.search(clip.stem)
+        cls = SUFFIX_TO_CLASS.get(int(match.group(1))) if match else None
+        if cls is None:
+            log.warning("Skipping %s: filename suffix does not map to a class (expected _0, _5 or _10)",
+                        clip.relative_to(source).as_posix())
             continue
-        nested = sorted(p for p in source.rglob(cls) if p.is_dir())
-        if nested:
-            class_dirs[cls] = nested[0]
-    return class_dirs
-
-
-def list_clips(class_dir: Path, max_clips: int | None) -> list[Path]:
-    clips = sorted(p for p in class_dir.rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS)
-    return clips[:max_clips] if max_clips else clips
+        plan[cls].append(clip)
+    if max_clips:
+        plan = {cls: clips[:max_clips] for cls, clips in plan.items()}
+    return {cls: clips for cls, clips in plan.items() if clips}
 
 
 def load_existing_labels(labels_path: Path, completed_path: Path) -> tuple[set[str], dict[str, int]]:
@@ -386,7 +394,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--source", type=Path, default=REPO_ROOT / "data" / "raw",
-                        help="Folder containing alert/, low_vigilant/, drowsy/ clip subfolders (default: %(default)s)")
+                        help="Unzipped UTA-RLDD folder containing the Folder*_part* directories; searched recursively "
+                             "for *_0.mp4 (alert), *_5.mp4 (low_vigilant), *_10.mp4 (drowsy) (default: %(default)s)")
     parser.add_argument("--output", type=Path, default=REPO_ROOT / "data" / "frames",
                         help="Output folder for face crops and labels.csv (default: %(default)s)")
     parser.add_argument("--frame-interval", type=float, default=0.5,
@@ -433,17 +442,15 @@ def main(argv: list[str] | None = None) -> int:
         log.error("Source folder does not exist: %s", source)
         return 1
 
-    class_dirs = find_class_dirs(source)
-    missing = [c for c in CLASSES if c not in class_dirs]
+    plan = discover_clips(source, args.max_clips_per_class)
+    missing = [c for c in CLASSES if c not in plan]
     if missing:
-        log.warning("Class folders not found under %s: %s", source, ", ".join(missing))
-    if not class_dirs:
-        log.error("No class folders (%s) found under %s", ", ".join(CLASSES), source)
+        log.warning("No clips found under %s for class(es): %s", source, ", ".join(missing))
+    if not plan:
+        log.error("No *_0.mp4 / *_5.mp4 / *_10.mp4 clips found under %s", source)
         return 1
-
-    plan = {cls: list_clips(path, args.max_clips_per_class) for cls, path in class_dirs.items()}
     for cls, clips in plan.items():
-        log.info("%s: %d clip(s) in %s", cls, len(clips), class_dirs[cls])
+        log.info("%s: %d clip(s)", cls, len(clips))
 
     if args.dry_run:
         dry_run(plan, args)
