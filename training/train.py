@@ -118,7 +118,7 @@ def run_epoch(model, loader, criterion, device, optimizer=None, desc=""):
     model.train(training)
     if training:
         model.features.eval()  # frozen backbone: keep BatchNorm running stats fixed
-    total_loss, correct, count = 0.0, 0, 0
+    total_loss, total_weight, correct, count = 0.0, 0.0, 0, 0
     all_preds, all_labels = [], []
     with torch.set_grad_enabled(training):
         for images, labels in tqdm(loader, desc=desc, unit="batch", leave=False):
@@ -130,13 +130,17 @@ def run_epoch(model, loader, criterion, device, optimizer=None, desc=""):
                 loss.backward()
                 optimizer.step()
             preds = logits.argmax(dim=1)
-            total_loss += loss.item() * labels.size(0)
+            # Weighted CrossEntropyLoss averages over the batch's class weights, so accumulate
+            # by the same weights to get an exact weighted mean over the whole epoch.
+            batch_weight = criterion.weight[labels].sum().item() if criterion.weight is not None else labels.size(0)
+            total_loss += loss.item() * batch_weight
+            total_weight += batch_weight
             correct += (preds == labels).sum().item()
             count += labels.size(0)
             all_preds.append(preds.cpu())
             all_labels.append(labels.cpu())
     return (
-        total_loss / max(count, 1),
+        total_loss / total_weight if total_weight else 0.0,
         correct / max(count, 1),
         torch.cat(all_preds).numpy() if all_preds else np.array([]),
         torch.cat(all_labels).numpy() if all_labels else np.array([]),
