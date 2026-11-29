@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Datasets and generated artifacts
+data/
+models/*
+!models/.gitkeep
