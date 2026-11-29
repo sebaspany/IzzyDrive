@@ -229,7 +229,9 @@ def load_existing_labels(labels_path: Path, completed_path: Path) -> tuple[set[s
         completed = {row["source_clip"] for row in rows}
         if rows:
             log.warning("%s not found; treating every clip in %s as complete", completed_path, labels_path)
-            completed_path.write_text("".join(f"{clip}\n" for clip in sorted(completed)), encoding="utf-8")
+            tmp_manifest = completed_path.with_suffix(".txt.tmp")
+            tmp_manifest.write_text("".join(f"{clip}\n" for clip in sorted(completed)), encoding="utf-8")
+            tmp_manifest.replace(completed_path)
     kept = [row for row in rows if row["source_clip"] in completed]
     if len(kept) != len(rows):
         dropped_clips = {row["source_clip"] for row in rows} - completed
