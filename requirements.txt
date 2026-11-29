@@ -1,0 +1,10 @@
+opencv-python-headless
+mediapipe>=1.2.3
+pandas
+numpy
+torch
+torchvision
+scikit-learn
+coremltools>=9.0
+pillow
+tqdm
