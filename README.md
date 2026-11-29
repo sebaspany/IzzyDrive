@@ -20,11 +20,14 @@ pip install -r requirements.txt
 
 ## 1. Prepare the dataset
 
-The source folder (e.g. the unzipped Kaggle dataset) must contain one subfolder per class with
-MP4 clips: `alert/`, `low_vigilant/`, `drowsy/` (they may be nested one or more levels deep).
+Point `--source` at the unzipped UTA-RLDD Kaggle folder that contains the `Folder1_part1`,
+`Folder1_part2`, ..., `Folder4_part2` directories. It is searched recursively for `.mp4` files, and the
+class comes from the filename suffix: `*_0.mp4` → `alert`, `*_5.mp4` → `low_vigilant`,
+`*_10.mp4` → `drowsy` (e.g. `Folder1_part1/01_0.mp4`). Videos with any other suffix are skipped with a
+warning.
 
 ```bash
-python data-prep/prepare_dataset.py --source /path/to/kaggle-unzipped-folder
+python data-prep/prepare_dataset.py --source /path/to/uta-rldd-unzipped-folder
 ```
 
 - One frame is sampled every `--frame-interval` seconds (default `0.5`), using each clip's FPS.
@@ -35,7 +38,8 @@ python data-prep/prepare_dataset.py --source /path/to/kaggle-unzipped-folder
 - The face box is padded by `--padding` (default `0.2`) on each side, resized to `--output-size`
   (default `224`) and saved as `data/frames/<class>/<class>_000123.jpg`. Override with `--output`.
 - Frames without a detected face are skipped and logged to the console and `data/frames/prepare_dataset.log`.
-- `data/frames/labels.csv` has columns `filename,class,source_clip`.
+- `data/frames/labels.csv` has columns `filename,class,source_clip`; `source_clip` is the path relative
+  to `--source`, e.g. `Folder1_part1/01_0.mp4`.
 
 Useful flags: `--dry-run` (list clips and estimate frame counts only), `--max-clips-per-class N`
 (quick experiments), `--skip-existing` (resume: keep `labels.csv` and skip clips already in it;
