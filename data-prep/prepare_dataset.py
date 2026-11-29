@@ -18,6 +18,7 @@ Output layout:
         low_vigilant/low_vigilant_000000.jpg ...
         drowsy/drowsy_000000.jpg ...
         labels.csv              (filename,class,source_clip)
+        completed_clips.txt     (clips fully processed; used by --skip-existing)
         prepare_dataset.log     (per-frame skip log)
 """
 
@@ -40,6 +41,7 @@ from tqdm import tqdm
 CLASSES = ("alert", "low_vigilant", "drowsy")
 VIDEO_EXTENSIONS = {".mp4"}
 LABELS_FILENAME = "labels.csv"
+COMPLETED_CLIPS_FILENAME = "completed_clips.txt"
 LABEL_COLUMNS = ("filename", "class", "source_clip")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -209,20 +211,37 @@ def list_clips(class_dir: Path, max_clips: int | None) -> list[Path]:
     return clips[:max_clips] if max_clips else clips
 
 
-def load_existing_labels(labels_path: Path) -> tuple[set[str], dict[str, int]]:
-    """Return already-processed clips and the next free frame index per class."""
-    processed: set[str] = set()
+def load_existing_labels(labels_path: Path, completed_path: Path) -> tuple[set[str], dict[str, int]]:
+    """Return fully processed clips and the next free frame index per class.
+
+    Rows from clips that were interrupted mid-way (not listed in `completed_path`)
+    are dropped from labels.csv so those clips are reprocessed from the start.
+    """
+    completed: set[str] = set()
+    if completed_path.is_file():
+        completed = {line.strip() for line in completed_path.read_text(encoding="utf-8").splitlines() if line.strip()}
     next_index: dict[str, int] = defaultdict(int)
     if not labels_path.is_file():
-        return processed, next_index
-    pattern = re.compile(r"_(\d+)\.jpg$")
+        return completed, next_index
+
     with labels_path.open(newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            processed.add(row["source_clip"])
-            match = pattern.search(row["filename"])
-            if match:
-                next_index[row["class"]] = max(next_index[row["class"]], int(match.group(1)) + 1)
-    return processed, next_index
+        rows = list(csv.DictReader(f))
+    kept = [row for row in rows if row["source_clip"] in completed]
+    if len(kept) != len(rows):
+        dropped_clips = {row["source_clip"] for row in rows} - completed
+        log.info("Dropping %d row(s) from %d unfinished clip(s); they will be reprocessed",
+                 len(rows) - len(kept), len(dropped_clips))
+        with labels_path.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=LABEL_COLUMNS)
+            writer.writeheader()
+            writer.writerows(kept)
+
+    pattern = re.compile(r"_(\d+)\.jpg$")
+    for row in kept:
+        match = pattern.search(row["filename"])
+        if match:
+            next_index[row["class"]] = max(next_index[row["class"]], int(match.group(1)) + 1)
+    return completed, next_index
 
 
 def clip_metadata(cap: cv2.VideoCapture, clip: Path, frame_interval: float) -> tuple[float, int, int]:
@@ -250,12 +269,12 @@ def process_clip(
     writer: csv.writer,
     next_index: dict[str, int],
     stats: dict[str, Counter],
-) -> None:
+) -> bool:
     cap = cv2.VideoCapture(str(clip))
     if not cap.isOpened():
         log.warning("SKIP clip %s: could not open video", clip_id)
         stats[cls]["clips_failed"] += 1
-        return
+        return False
 
     fps, frame_step, total_frames = clip_metadata(cap, clip, args.frame_interval)
     expected = (total_frames + frame_step - 1) // frame_step if total_frames else None
@@ -302,6 +321,7 @@ def process_clip(
         frame_bar.close()
         cap.release()
     stats[cls]["clips_processed"] += 1
+    return True
 
 
 def dry_run(plan: dict[str, list[Path]], args: argparse.Namespace) -> None:
@@ -366,7 +386,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true",
                         help="List clips and estimate frame counts without extracting anything")
     parser.add_argument("--skip-existing", action="store_true",
-                        help="Resume: keep existing labels.csv and skip clips already listed in it. "
+                        help="Resume: keep existing labels.csv and skip clips that finished processing "
+                             "(tracked in completed_clips.txt). "
                              "Without this flag labels.csv is recreated from scratch.")
     parser.add_argument("--detector-model", type=Path, default=DEFAULT_DETECTOR_MODEL,
                         help="Path to blaze_face_short_range.tflite; downloaded there if missing (default: %(default)s)")
@@ -415,10 +436,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     labels_path = output / LABELS_FILENAME
+    completed_path = output / COMPLETED_CLIPS_FILENAME
     if args.skip_existing:
-        processed_clips, next_index = load_existing_labels(labels_path)
+        processed_clips, next_index = load_existing_labels(labels_path, completed_path)
         if processed_clips:
-            log.info("Resuming: %d clip(s) already in %s", len(processed_clips), labels_path)
+            log.info("Resuming: %d clip(s) already completed", len(processed_clips))
     else:
         processed_clips, next_index = set(), defaultdict(int)
 
@@ -429,7 +451,9 @@ def main(argv: list[str] | None = None) -> int:
     stats: dict[str, Counter] = defaultdict(Counter)
     detector = FaceDetector(args.detector_model, args.min_confidence)
     try:
-        with labels_path.open("w" if write_header else "a", newline="", encoding="utf-8") as f:
+        mode = "w" if write_header else "a"
+        with labels_path.open(mode, newline="", encoding="utf-8") as f, \
+                completed_path.open(mode if args.skip_existing else "w", encoding="utf-8") as done:
             writer = csv.writer(f)
             if write_header:
                 writer.writerow(LABEL_COLUMNS)
@@ -439,8 +463,11 @@ def main(argv: list[str] | None = None) -> int:
                     if clip_id in processed_clips:
                         stats[cls]["clips_skipped_existing"] += 1
                         continue
-                    process_clip(clip, clip_id, cls, detector, args, output / cls, writer, next_index, stats)
+                    finished = process_clip(clip, clip_id, cls, detector, args, output / cls, writer, next_index, stats)
                     f.flush()
+                    if finished:
+                        done.write(clip_id + "\n")
+                        done.flush()
     finally:
         detector.close()
 
