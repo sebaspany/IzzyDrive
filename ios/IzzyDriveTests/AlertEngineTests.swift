@@ -1,0 +1,170 @@
+import XCTest
+@testable import IzzyDrive
+
+final class AlertEngineTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_000)
+
+    private func feed(_ engine: inout AlertEngine, _ label: DrowsinessClass, count: Int, from start: Date, step: TimeInterval = 0.2) -> Date {
+        var now = start
+        for _ in 0..<count {
+            engine.ingest(label, at: now)
+            now += step
+        }
+        return now
+    }
+
+    func testStage1AfterConsecutiveDrowsyFrames() {
+        var engine = AlertEngine()
+        var now = feed(&engine, .drowsy, count: 4, from: t0)
+        XCTAssertEqual(engine.stage, .none)
+        now = feed(&engine, .alert, count: 1, from: now)
+        now = feed(&engine, .drowsy, count: 4, from: now)
+        XCTAssertEqual(engine.stage, .none, "streak must be consecutive")
+        _ = feed(&engine, .drowsy, count: 1, from: now)
+        XCTAssertEqual(engine.stage, .stage1)
+    }
+
+    func testEscalatesToStage2ThenStage3() {
+        var engine = AlertEngine()
+        var now = feed(&engine, .drowsy, count: 5, from: t0)
+        XCTAssertEqual(engine.stage, .stage1)
+        now = feed(&engine, .drowsy, count: 30, from: now)
+        XCTAssertEqual(engine.stage, .stage2)
+        now = feed(&engine, .drowsy, count: 40, from: now)
+        XCTAssertEqual(engine.stage, .stage3)
+        XCTAssertGreaterThan(now, t0)
+    }
+
+    func testStage1And2AutoDismissOnRecovery() {
+        var engine = AlertEngine()
+        var now = feed(&engine, .drowsy, count: 40, from: t0)
+        XCTAssertEqual(engine.stage, .stage2)
+        now = feed(&engine, .lowVigilant, count: 3, from: now)
+        now = feed(&engine, .alert, count: 2, from: now)
+        XCTAssertEqual(engine.stage, .stage2)
+        _ = feed(&engine, .alert, count: 1, from: now)
+        XCTAssertEqual(engine.stage, .none)
+    }
+
+    func testStage3RequiresAcknowledgement() {
+        var engine = AlertEngine()
+        var now = feed(&engine, .drowsy, count: 80, from: t0)
+        XCTAssertEqual(engine.stage, .stage3)
+        now = feed(&engine, .alert, count: 50, from: now)
+        XCTAssertEqual(engine.stage, .stage3)
+        engine.pauseInference()
+        XCTAssertEqual(engine.stage, .stage3)
+        engine.acknowledge()
+        XCTAssertEqual(engine.stage, .none)
+        XCTAssertTrue(engine.buffer.isEmpty)
+        _ = feed(&engine, .drowsy, count: 4, from: now)
+        XCTAssertEqual(engine.stage, .none)
+    }
+
+    func testPauseClearsStage1And2() {
+        var engine = AlertEngine()
+        _ = feed(&engine, .drowsy, count: 5, from: t0)
+        XCTAssertEqual(engine.stage, .stage1)
+        engine.pauseInference()
+        XCTAssertEqual(engine.stage, .none)
+        XCTAssertTrue(engine.buffer.isEmpty)
+    }
+
+    func testBufferIsBounded() {
+        var engine = AlertEngine(config: AlertConfig(bufferSize: 6, stage1DrowsyFrames: 3, recoveryFrames: 3))
+        _ = feed(&engine, .alert, count: 20, from: t0)
+        XCTAssertEqual(engine.buffer.count, 6)
+    }
+
+    func testMissedCheckInStage1HoldsUntilReleased() {
+        var engine = AlertEngine()
+        let now = feed(&engine, .alert, count: 8, from: t0)
+        engine.forceStage1(at: now)
+        XCTAssertEqual(engine.stage, .stage1)
+        XCTAssertTrue(engine.buffer.isEmpty)
+        _ = feed(&engine, .alert, count: 20, from: now)
+        XCTAssertEqual(engine.stage, .stage1, "recovery frames must not clear a missed check-in")
+        engine.pauseInference()
+        XCTAssertEqual(engine.stage, .stage1)
+        engine.releaseHeldStage1()
+        XCTAssertEqual(engine.stage, .none)
+    }
+
+    func testCheckInReplyKeepsDrowsyStage1() {
+        var engine = AlertEngine()
+        _ = feed(&engine, .drowsy, count: 5, from: t0)
+        XCTAssertEqual(engine.stage, .stage1)
+        engine.releaseHeldStage1()
+        XCTAssertEqual(engine.stage, .stage1)
+        XCTAssertNotNil(engine.stageEnteredAt)
+    }
+
+    func testHeldStage1ClockRestartsWhenFramesResume() {
+        var engine = AlertEngine()
+        engine.forceStage1(at: t0)
+        engine.pauseInference()
+        let resumed = t0.addingTimeInterval(600)
+        engine.ingest(.drowsy, at: resumed)
+        XCTAssertEqual(engine.stage, .stage1, "time spent paused must not count toward Stage 2")
+        _ = feed(&engine, .drowsy, count: 40, from: resumed)
+        XCTAssertEqual(engine.stage, .stage2)
+    }
+
+    func testUnansweredCheckInFallsBackToStage1() {
+        var engine = AlertEngine()
+        engine.forceStage1(at: t0)
+        var now = feed(&engine, .drowsy, count: 40, from: t0)
+        XCTAssertEqual(engine.stage, .stage2)
+        now = feed(&engine, .alert, count: 10, from: now)
+        XCTAssertEqual(engine.stage, .stage1)
+        _ = feed(&engine, .drowsy, count: 40, from: now)
+        XCTAssertEqual(engine.stage, .stage2)
+        engine.pauseInference()
+        XCTAssertEqual(engine.stage, .stage1)
+        engine.releaseHeldStage1()
+        XCTAssertEqual(engine.stage, .none)
+    }
+
+    func testMissedCheckInDuringDrowsyStage1IsHeld() {
+        var engine = AlertEngine()
+        let now = feed(&engine, .drowsy, count: 5, from: t0)
+        engine.forceStage1(at: now)
+        _ = feed(&engine, .alert, count: 10, from: now)
+        XCTAssertEqual(engine.stage, .stage1)
+    }
+
+    func testSuspendFramesKeepsAlarm() {
+        var engine = AlertEngine()
+        let now = feed(&engine, .drowsy, count: 40, from: t0)
+        XCTAssertEqual(engine.stage, .stage2)
+        engine.suspendFrames()
+        XCTAssertEqual(engine.stage, .stage2)
+        XCTAssertTrue(engine.buffer.isEmpty)
+        engine.ingest(.drowsy, at: now.addingTimeInterval(600))
+        XCTAssertEqual(engine.stage, .stage2, "time without frames must not count toward Stage 3")
+    }
+
+    func testCheckInReplyDuringDrowsyStage1KeepsWarning() {
+        var engine = AlertEngine()
+        let now = feed(&engine, .drowsy, count: 5, from: t0)
+        engine.forceStage1(at: now)
+        engine.releaseHeldStage1()
+        XCTAssertEqual(engine.stage, .stage1)
+        XCTAssertFalse(engine.isStage1Held)
+        _ = feed(&engine, .alert, count: 6, from: now)
+        XCTAssertEqual(engine.stage, .none)
+    }
+
+    func testCheckInReplyWithoutDrowsyStreakClears() {
+        var engine = AlertEngine()
+        engine.forceStage1(at: t0)
+        var now = t0
+        for label in [DrowsinessClass.drowsy, .alert, .drowsy, .drowsy, .alert, .drowsy] {
+            engine.ingest(label, at: now)
+            now += 0.2
+        }
+        XCTAssertTrue(engine.isDrowsyDominant)
+        engine.releaseHeldStage1(at: now)
+        XCTAssertEqual(engine.stage, .none)
+    }
+}

@@ -9,6 +9,7 @@ extracted from video clips, exported to Core ML for on-device iOS inference.
 | --- | --- |
 | `data-prep/prepare_dataset.py` | Samples frames from MP4 clips, detects/crops faces with MediaPipe, writes JPEGs + `labels.csv` |
 | `training/train.py` | Fine-tunes a MobileNetV3-Small head, saves `models/best.pt`, exports `models/IzzyDrive.mlpackage` |
+| `ios/` | SwiftUI iPhone app that runs the model on the front camera — see [`ios/README.md`](ios/README.md) |
 | `models/` | Generated artifacts (checkpoints, Core ML model, BlazeFace detector) — git-ignored |
 
 ## Setup
@@ -63,6 +64,12 @@ python training/train.py
   built in) and outputs a class label plus per-class probabilities. iOS 15+ targets produce an
   ML Program, which Core ML only stores in the `.mlpackage` format; Xcode accepts it the same way as
   an `.mlmodel`. Use `--skip-coreml` to skip the export.
+
+## 3. Run on iPhone
+
+Open `ios/IzzyDrive.xcodeproj` in Xcode 15+. With `models/IzzyDrive.mlmodel` (or the exported
+`.mlpackage`) in place, the build compiles it into the app; then replace the placeholder
+`runDrowsinessModel(image:)` as described in [`ios/README.md`](ios/README.md).
 
 ## Notes
 
