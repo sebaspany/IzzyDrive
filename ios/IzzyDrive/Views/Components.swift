@@ -55,9 +55,9 @@ struct AppHeader: View {
                 // Soft cream wash behind the title block so the text stays readable over the scene.
                 .overlay(
                     LinearGradient(
-                        colors: [Theme.background.opacity(0.55), Theme.background.opacity(0.35), Theme.background.opacity(0)],
+                        colors: [Theme.background.opacity(0.6), Theme.background.opacity(0.55), Theme.background.opacity(0)],
                         startPoint: .top,
-                        endPoint: UnitPoint(x: 0.5, y: 0.75)
+                        endPoint: UnitPoint(x: 0.5, y: 0.82)
                     )
                 )
                 .accessibilityHidden(true)
@@ -75,8 +75,8 @@ struct AppHeader: View {
                     .background(Capsule().fill(Theme.mint))
                     .overlay(Capsule().strokeBorder(Theme.mintBorder, lineWidth: 1))
                 Text("Real-time, on-device alert to help you stay awake and drive safely.")
-                    .font(.footnote)
-                    .foregroundColor(Theme.ink.opacity(0.85))
+                    .font(.footnote.weight(.medium))
+                    .foregroundColor(Theme.ink)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 28)
             }
