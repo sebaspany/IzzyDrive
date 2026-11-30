@@ -282,6 +282,11 @@ final class MonitoringController: ObservableObject {
     }
 
     private func updateCheckIn(_ now: Date) {
+        if isCheckInPending, !settings.checkInsEnabled {
+            // Check-ins turned off while one was pending: cancel it (and any Stage 1 it raised).
+            respondToCheckIn()
+            return
+        }
         if isCheckInPending {
             if !checkInEscalated, let since = checkInActiveSince,
                checkInElapsed + now.timeIntervalSince(since) >= TimeInterval(settings.checkInResponseSeconds) {
