@@ -143,4 +143,15 @@ final class AlertEngineTests: XCTestCase {
         engine.ingest(.drowsy, at: now.addingTimeInterval(600))
         XCTAssertEqual(engine.stage, .stage2, "time without frames must not count toward Stage 3")
     }
+
+    func testCheckInReplyDuringDrowsyStage1KeepsWarning() {
+        var engine = AlertEngine()
+        let now = feed(&engine, .drowsy, count: 5, from: t0)
+        engine.forceStage1(at: now)
+        engine.releaseHeldStage1()
+        XCTAssertEqual(engine.stage, .stage1)
+        XCTAssertFalse(engine.isStage1Held)
+        _ = feed(&engine, .alert, count: 6, from: now)
+        XCTAssertEqual(engine.stage, .none)
+    }
 }

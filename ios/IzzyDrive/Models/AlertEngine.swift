@@ -100,11 +100,12 @@ struct AlertEngine {
         return stage
     }
 
-    /// The driver answered the check-in: clear a Stage 1 raised by `forceStage1`. A Stage 1 caused
-    /// by drowsy frames, and higher stages, are untouched.
+    /// The driver answered the check-in: drop the Stage 1 floor. A held Stage 1 clears unless recent
+    /// frames are still drowsy, in which case it stays as a normal Stage 1. Higher stages are untouched.
     mutating func releaseHeldStage1() {
-        if stage == .stage1, isStage1Held { clear() }
+        let wasHeld = isStage1Held
         isStage1Held = false
+        if stage == .stage1, wasHeld, !isDrowsyDominant { clear() }
     }
 
     /// Explicit acknowledgement (tap or wake word). Clears every stage, including Stage 3.
