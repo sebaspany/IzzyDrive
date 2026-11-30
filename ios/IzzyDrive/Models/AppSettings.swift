@@ -37,7 +37,7 @@ final class AppSettings: ObservableObject {
         static let recoveryFrames = 6
         static let faceLostWarningSeconds = 2.5
         static let facePaddingPercent = 20
-        static let placeholderSimulation = PlaceholderSimulation.random
+        static let modelTestMode = ModelTestMode.off
     }
 
     private enum Key {
@@ -61,7 +61,7 @@ final class AppSettings: ObservableObject {
         static let recoveryFrames = "recoveryFrames"
         static let faceLostWarningSeconds = "faceLostWarningSeconds"
         static let facePaddingPercent = "facePaddingPercent"
-        static let placeholderSimulation = "placeholderSimulation"
+        static let modelTestMode = "modelTestMode"
     }
 
     private let defaults: UserDefaults
@@ -99,10 +99,10 @@ final class AppSettings: ObservableObject {
     @Published var facePaddingPercent: Int { didSet { defaults.set(facePaddingPercent, forKey: Key.facePaddingPercent) } }
 
     // Developer
-    @Published var placeholderSimulation: PlaceholderSimulation {
+    @Published var modelTestMode: ModelTestMode {
         didSet {
-            defaults.set(placeholderSimulation.rawValue, forKey: Key.placeholderSimulation)
-            PlaceholderModel.simulation.value = placeholderSimulation
+            defaults.set(modelTestMode.rawValue, forKey: Key.modelTestMode)
+            DrowsinessModel.testMode.value = modelTestMode
         }
     }
 
@@ -129,9 +129,9 @@ final class AppSettings: ObservableObject {
         recoveryFrames = d.object(forKey: Key.recoveryFrames) as? Int ?? Defaults.recoveryFrames
         faceLostWarningSeconds = d.object(forKey: Key.faceLostWarningSeconds) as? Double ?? Defaults.faceLostWarningSeconds
         facePaddingPercent = d.object(forKey: Key.facePaddingPercent) as? Int ?? Defaults.facePaddingPercent
-        placeholderSimulation = (d.string(forKey: Key.placeholderSimulation)).flatMap(PlaceholderSimulation.init(rawValue:))
-            ?? Defaults.placeholderSimulation
-        PlaceholderModel.simulation.value = placeholderSimulation
+        modelTestMode = (d.string(forKey: Key.modelTestMode)).flatMap(ModelTestMode.init(rawValue:))
+            ?? Defaults.modelTestMode
+        DrowsinessModel.testMode.value = modelTestMode
     }
 
     var alertConfig: AlertConfig {
@@ -168,6 +168,6 @@ final class AppSettings: ObservableObject {
         recoveryFrames = Defaults.recoveryFrames
         faceLostWarningSeconds = Defaults.faceLostWarningSeconds
         facePaddingPercent = Defaults.facePaddingPercent
-        placeholderSimulation = Defaults.placeholderSimulation
+        modelTestMode = Defaults.modelTestMode
     }
 }

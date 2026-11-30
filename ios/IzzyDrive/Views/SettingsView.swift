@@ -5,6 +5,19 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmReset = false
 
+    init() {
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = UIColor(Theme.background)
+        appearance.shadowColor = .clear
+        appearance.titleTextAttributes = [.foregroundColor: UIColor(Theme.ink)]
+        UINavigationBar.appearance().standardAppearance = appearance
+        UINavigationBar.appearance().scrollEdgeAppearance = appearance
+        if #unavailable(iOS 16) {
+            UITableView.appearance().backgroundColor = .clear
+        }
+    }
+
     var body: some View {
         NavigationView {
             Form {
@@ -19,12 +32,19 @@ struct SettingsView: View {
                 Section {
                     Button("Reset to defaults", role: .destructive) { confirmReset = true }
                 }
+                .listRowBackground(Theme.surface)
             }
+            .hiddenScrollBackground()
+            .background(Theme.background.ignoresSafeArea())
+            .foregroundColor(Theme.ink)
+            .tint(Theme.accent)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(Theme.accentDark)
                 }
             }
             .confirmationDialog("Reset all settings?", isPresented: $confirmReset, titleVisibility: .visible) {
@@ -45,10 +65,11 @@ struct SettingsView: View {
             .disabled(!settings.speedGateEnabled)
             Toggle("Show speed in km/h", isOn: $settings.useMetricUnits)
         } header: {
-            Text("Speed gate")
+            SectionHeader("Speed gate")
         } footer: {
             Text("Drowsiness detection only runs at or above this speed. Turn the gate off to test while parked.")
         }
+        .listRowBackground(Theme.surface)
     }
 
     private var alertSection: some View {
@@ -59,15 +80,16 @@ struct SettingsView: View {
                 Slider(value: $settings.alertVolume, in: 0.2...1)
                 Image(systemName: "speaker.wave.3.fill")
             }
-            .foregroundColor(Theme.secondaryText)
+            .foregroundColor(Theme.accentDark)
             .disabled(!settings.alertSoundEnabled)
             Toggle("Haptics", isOn: $settings.hapticsEnabled)
             Toggle("“I’m awake” wake word", isOn: $settings.wakeWordEnabled)
         } header: {
-            Text("Alerts")
+            SectionHeader("Alerts")
         } footer: {
             Text("Stage 3 always needs a tap on the red screen. With the wake word on you can also say “I’m awake” (on-device speech recognition only). Alert volume is relative to the system volume.")
         }
+        .listRowBackground(Theme.surface)
     }
 
     private var checkInSection: some View {
@@ -87,10 +109,11 @@ struct SettingsView: View {
             }
             .disabled(!settings.checkInsEnabled)
         } header: {
-            Text("Periodic check-in")
+            SectionHeader("Periodic check-in")
         } footer: {
             Text("Shows a “Still with me?” banner that needs a tap. No response escalates to Stage 1. Set to 0 to turn off.")
         }
+        .listRowBackground(Theme.surface)
     }
 
     private var detectionSection: some View {
@@ -120,10 +143,11 @@ struct SettingsView: View {
                 LabeledValue("Face crop padding", "\(settings.facePaddingPercent)%")
             }
         } header: {
-            Text("Detection & alert stages")
+            SectionHeader("Detection & alert stages")
         } footer: {
             Text("Stages 1 and 2 clear automatically after enough Alert / Low Vigilant frames in a row. Keep the face padding at 20% to match the training data.")
         }
+        .listRowBackground(Theme.surface)
         .onChange(of: settings.predictionBufferSize) { size in
             settings.stage1DrowsyFrames = min(settings.stage1DrowsyFrames, size)
             settings.recoveryFrames = min(settings.recoveryFrames, size)
@@ -135,28 +159,27 @@ struct SettingsView: View {
             Toggle("Keep screen awake while monitoring", isOn: $settings.keepScreenAwake)
             Toggle("Show face boxes", isOn: $settings.showFaceBoxes)
         } header: {
-            Text("Display")
+            SectionHeader("Display")
         } footer: {
             Text("iOS stops the camera while the screen is locked or another app is in front. Keep IzzyDrive on screen while driving for continuous detection.")
         }
+        .listRowBackground(Theme.surface)
     }
 
     private var modelSection: some View {
         Section {
-            LabeledValue("Model",
-                         PlaceholderModel.isTrainedModelBundled
-                             ? "IzzyDrive.mlmodelc bundled"
-                             : "Placeholder (random)")
-            Picker("Placeholder output", selection: $settings.placeholderSimulation) {
-                ForEach(PlaceholderSimulation.allCases) { mode in
+            LabeledValue("Model", DrowsinessModel.statusText)
+            Picker("Test output", selection: $settings.modelTestMode) {
+                ForEach(ModelTestMode.allCases) { mode in
                     Text(mode.displayName).tag(mode)
                 }
             }
         } header: {
-            Text("Model (developer)")
+            SectionHeader("Model (developer)")
         } footer: {
-            Text("Predictions come from the placeholder runDrowsinessModel(image:) until it is replaced with the Core ML model. “Always drowsy” walks through all three alert stages.")
+            Text("Keep Test output off while driving so the trained model makes the predictions. “Always drowsy” walks through all three alert stages while parked.")
         }
+        .listRowBackground(Theme.surface)
     }
 
     private var lowLightSection: some View {
@@ -168,8 +191,9 @@ struct SettingsView: View {
                 Image(systemName: "moon.stars.fill").foregroundColor(Theme.accent)
             }
         } header: {
-            Text("Night & low light")
+            SectionHeader("Night & low light")
         }
+        .listRowBackground(Theme.surface)
     }
 
     private var aboutSection: some View {
@@ -179,7 +203,32 @@ struct SettingsView: View {
             Label("Supplement, not a substitute for rest.", systemImage: "bed.double.fill")
                 .font(.footnote)
         } header: {
-            Text("About")
+            SectionHeader("About")
+        }
+        .listRowBackground(Theme.surface)
+    }
+}
+
+private struct SectionHeader: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.footnote.weight(.bold))
+            .foregroundColor(Theme.accentDark)
+    }
+}
+
+private extension View {
+    /// Lets the cream background show through the Form (iOS 16+; iOS 15 uses UITableView appearance).
+    @ViewBuilder
+    func hiddenScrollBackground() -> some View {
+        if #available(iOS 16.0, *) {
+            scrollContentBackground(.hidden)
+        } else {
+            self
         }
     }
 }

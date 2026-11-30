@@ -4,8 +4,8 @@ SwiftUI app that watches the driver through the front camera and raises escalati
 the model sees drowsiness. Everything runs on the device: no backend, no ARKit, no data leaves
 the phone.
 
-Until training finishes, predictions come from the placeholder `runDrowsinessModel(image:)` in
-`IzzyDrive/ML/DrowsinessModel.swift`. It is the only code that has to change for the real model.
+Predictions come from the trained `models/IzzyDrive.mlmodel`, run with Core ML + Vision by
+`runDrowsinessModel(image:)` in `IzzyDrive/ML/DrowsinessModel.swift`.
 
 ## Requirements
 
@@ -43,8 +43,9 @@ On a device, iOS asks for camera and location access when monitoring starts, and
 and speech recognition access when the wake word is enabled. If a permission was denied, enable it
 in *Settings → IzzyDrive*.
 
-To walk through all three alert stages without a model, open Settings → *Model (developer)* and set
-*Placeholder output* to **Always drowsy** (and turn the speed gate off when parked).
+To walk through all three alert stages while parked, open Settings → *Model (developer)*, set
+*Test output* to **Always drowsy** and turn the speed gate off. Set it back to **Off** to use the
+trained model.
 
 ## Installing on an iPhone without a Mac (TestFlight)
 
@@ -77,23 +78,20 @@ To upload a build, run the **TestFlight** workflow from the Actions tab, or push
 minutes), add yourself under App Store Connect → TestFlight → Internal Testing, then install the
 build from the TestFlight app on the iPhone. Internal testing doesn't need App Review.
 
-## Dropping in the Core ML model
+## The Core ML model
 
-1. Train and export with `python training/train.py`.
-2. Put the model at **`models/IzzyDrive.mlmodel`** in the repo root (next to `ios/`).
-   `training/train.py` writes this neural-network model directly. `models/` is git-ignored.
-3. Build. The *Compile Core ML model* build phase runs `xcrun coremlcompiler compile` on
-   `models/IzzyDrive.mlmodel` and copies
-   `IzzyDrive.mlmodelc` into the app bundle. Settings → *Model* then shows “IzzyDrive.mlmodelc bundled”.
-   Don't also drag the model into the Xcode project.
-4. Replace the body of `runDrowsinessModel(image:)` with the Core ML + Vision code given in the
-   comment block above it in `IzzyDrive/ML/DrowsinessModel.swift`. It loads the bundled model with
-   `MLModel(contentsOf:)`, wraps it in `VNCoreMLModel`, runs a `VNCoreMLRequest` with
-   `imageCropAndScaleOption = .scaleFill` on the face crop, and maps the top
-   `VNClassificationObservation` (`alert` / `low_vigilant` / `drowsy`) to `DrowsinessPrediction`.
+1. Train and export with `python training/train.py`. It writes **`models/IzzyDrive.mlmodel`**
+   (neural-network classifier: input `image` 224×224 RGB, labels `alert` / `low_vigilant` / `drowsy`).
+2. Build. The *Compile Core ML model* build phase runs `xcrun coremlcompiler compile` on
+   `models/IzzyDrive.mlmodel` and copies `IzzyDrive.mlmodelc` into the app bundle. Settings →
+   *Model (developer)* shows “IzzyDrive.mlmodel (on-device)” when it is bundled. Don't also drag the
+   model into the Xcode project.
+3. `runDrowsinessModel(image:)` loads it once with `MLModel(contentsOf:)`, wraps it in
+   `VNCoreMLModel`, runs a `VNCoreMLRequest` with `imageCropAndScaleOption = .scaleFill` on the face
+   crop, and maps the top `VNClassificationObservation` to `DrowsinessPrediction`. Without a bundled
+   model it falls back to random predictions so the rest of the app still runs.
 
-Nothing else changes: the model input is the same 224×224 RGB face crop (20% padding) that
-`data-prep/` produces, and the labels match `DrowsinessClass`.
+To retrain, replace `models/IzzyDrive.mlmodel` and rebuild; no code changes are needed.
 
 ## How it works
 
@@ -139,7 +137,8 @@ All thresholds are in Settings → *Detection & alert stages*. Tones are synthes
 - **Check-in:** every 20 min (0 = off) a “Still with me?” banner appears, optionally with a soft
   chime. Without a tap within 30 s of driving it escalates to Stage 1, which stays until the banner
   is tapped. Check-ins wait while the speed gate is paused.
-- **Battery:** the main and monitoring screens show the level and warn at ≤ 20%.
+- **Battery:** hidden normally; at ≤ 20% a centred battery badge appears on the main and
+  monitoring screens.
 - **Session timer:** always visible while monitoring; the main screen shows the last session.
 - **Background:** the app uses the `audio` and `location` background modes and an active
   `playAndRecord` audio session, so speed tracking, check-ins and alert sounds keep running when the
@@ -169,7 +168,7 @@ ios/
 ├── IzzyDrive.xcodeproj
 ├── IzzyDrive/
 │   ├── App/         IzzyDriveApp, RootView (launch → main)
-│   ├── ML/          DrowsinessModel.swift  ← placeholder runDrowsinessModel(image:)
+│   ├── ML/          DrowsinessModel.swift  ← runDrowsinessModel(image:) (Core ML + Vision)
 │   ├── Models/      AlertEngine, FaceSelection, AppSettings, DrowsinessClass
 │   ├── Services/    Camera, FrameProcessor, Location, Battery, Audio, AlertSoundPlayer,
 │   │                WakeWordListener, MonitoringController

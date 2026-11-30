@@ -9,11 +9,16 @@ final class MonitoringController: ObservableObject {
         case active
         case belowThreshold
         case waitingForSpeed
+        /// "Pause Monitoring" tapped.
+        case userPaused
     }
+
+    private static let lastSessionKey = "lastSessionDuration"
 
     @Published private(set) var isMonitoring = false
     @Published private(set) var sessionStartedAt: Date?
-    @Published private(set) var lastSessionDuration: TimeInterval = 0
+    @Published private(set) var lastSessionDuration: TimeInterval = UserDefaults.standard.double(forKey: MonitoringController.lastSessionKey)
+    @Published private(set) var isUserPaused = false
     @Published private(set) var gateState: GateState = .waitingForSpeed
     @Published private(set) var latestAnalysis: FrameAnalysis?
     @Published private(set) var recentPredictions: [DrowsinessClass] = []
@@ -82,6 +87,7 @@ final class MonitoringController: ObservableObject {
         isMonitoring = true
         sessionStartedAt = now
         gateState = .waitingForSpeed
+        isUserPaused = false
         latestAnalysis = nil
         recentPredictions = []
         isFaceLost = false
@@ -118,6 +124,8 @@ final class MonitoringController: ObservableObject {
     func stop() {
         guard isMonitoring else { return }
         lastSessionDuration = sessionDuration()
+        UserDefaults.standard.set(lastSessionDuration, forKey: Self.lastSessionKey)
+        isUserPaused = false
         tickCancellable = nil
         isMonitoring = false
         updateProcessorConfig()
@@ -146,6 +154,15 @@ final class MonitoringController: ObservableObject {
         recentPredictions = engine.buffer
         applyStage(.none)
         if isCheckInPending { respondToCheckIn() }
+    }
+
+    /// "Pause / Resume Monitoring": pauses inference like the speed gate. Timer, speed and a
+    /// Stage 3 alert keep running.
+    func togglePause() {
+        guard isMonitoring else { return }
+        isUserPaused.toggle()
+        evaluateSpeedGate(Date())
+        updateProcessorConfig()
     }
 
     /// "Still with me?" banner tapped.
@@ -203,7 +220,9 @@ final class MonitoringController: ObservableObject {
 
     private func evaluateSpeedGate(_ now: Date) {
         let newState: GateState
-        if !settings.speedGateEnabled {
+        if isUserPaused {
+            newState = .userPaused
+        } else if !settings.speedGateEnabled {
             newState = .active
         } else if let speed = location.speedMetersPerSecond {
             newState = speed * Formatting.metersPerSecondToMph >= settings.speedThresholdMph ? .active : .belowThreshold

@@ -70,8 +70,8 @@ python training/train.py
 ## 3. Run on iPhone
 
 Open `ios/IzzyDrive.xcodeproj` in Xcode 15+. With `models/IzzyDrive.mlmodel` in place, the build
-compiles it into the app; then replace the placeholder
-`runDrowsinessModel(image:)` as described in [`ios/README.md`](ios/README.md).
+compiles it into the app and `runDrowsinessModel(image:)` runs it on-device; see
+[`ios/README.md`](ios/README.md).
 
 ## Notes
 

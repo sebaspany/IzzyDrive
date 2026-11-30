@@ -23,7 +23,7 @@ struct IzzyDriveApp: App {
                 .environmentObject(location)
                 .environmentObject(battery)
                 .environmentObject(monitor)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(.light)
         }
     }
 }
