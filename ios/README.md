@@ -10,6 +10,8 @@ Until training finishes, predictions come from the placeholder `runDrowsinessMod
 ## Requirements
 
 - Xcode 15 or later, iOS 15.0+ deployment target, iPhone only (portrait).
+  Uploads to App Store Connect / TestFlight need Xcode 26 or later (Apple requirement); the
+  TestFlight workflow runs on a `macos-26` runner for this.
 - An Apple developer account (a free one works) to run on a device.
 
 ## Open and run
