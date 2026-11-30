@@ -105,8 +105,8 @@ All thresholds are in Settings → *Detection & alert stages*. Tones are synthes
 ### Check-ins, battery, background
 
 - **Check-in:** every 20 min (0 = off) a “Still with me?” banner appears, optionally with a soft
-  chime. Without a tap within 30 s it escalates to Stage 1. Check-ins wait while the speed gate is
-  paused.
+  chime. Without a tap within 30 s of driving it escalates to Stage 1, which stays until the banner
+  is tapped. Check-ins wait while the speed gate is paused.
 - **Battery:** the main and monitoring screens show the level and warn at ≤ 20%.
 - **Session timer:** always visible while monitoring; the main screen shows the last session.
 - **Background:** the app uses the `audio` and `location` background modes and an active
