@@ -62,7 +62,7 @@ final class MonitoringController: ObservableObject {
         }
         camera.$status
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] status in self?.cameraStatus = status }
+            .sink { [weak self] status in self?.cameraStatusChanged(status) }
             .store(in: &cancellables)
     }
 
@@ -157,6 +157,17 @@ final class MonitoringController: ObservableObject {
     }
 
     // MARK: - Frame results
+
+    private func cameraStatusChanged(_ status: CameraManager.Status) {
+        cameraStatus = status
+        guard isMonitoring, status != .running, status != .simulated else { return }
+        // No frames (interrupted / backgrounded): don't let the gap count toward escalation.
+        engine.pauseInference()
+        recentPredictions = []
+        latestAnalysis = nil
+        processor.resetTracking()
+        if engine.stage != alertStage { applyStage(engine.stage) }
+    }
 
     private func handle(_ analysis: FrameAnalysis) {
         guard isMonitoring, gateState == .active else { return }
