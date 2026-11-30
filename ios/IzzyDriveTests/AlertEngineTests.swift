@@ -154,4 +154,17 @@ final class AlertEngineTests: XCTestCase {
         _ = feed(&engine, .alert, count: 6, from: now)
         XCTAssertEqual(engine.stage, .none)
     }
+
+    func testCheckInReplyWithoutDrowsyStreakClears() {
+        var engine = AlertEngine()
+        engine.forceStage1(at: t0)
+        var now = t0
+        for label in [DrowsinessClass.drowsy, .alert, .drowsy, .drowsy, .alert, .drowsy] {
+            engine.ingest(label, at: now)
+            now += 0.2
+        }
+        XCTAssertTrue(engine.isDrowsyDominant)
+        engine.releaseHeldStage1(at: now)
+        XCTAssertEqual(engine.stage, .none)
+    }
 }
