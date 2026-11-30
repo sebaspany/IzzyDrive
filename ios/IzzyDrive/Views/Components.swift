@@ -52,6 +52,14 @@ struct AppHeader: View {
                         endPoint: .bottom
                     )
                 )
+                // Soft cream wash behind the title block so the text stays readable over the scene.
+                .overlay(
+                    LinearGradient(
+                        colors: [Theme.background.opacity(0.55), Theme.background.opacity(0.35), Theme.background.opacity(0)],
+                        startPoint: .top,
+                        endPoint: UnitPoint(x: 0.5, y: 0.75)
+                    )
+                )
                 .accessibilityHidden(true)
 
             VStack(spacing: 6) {
