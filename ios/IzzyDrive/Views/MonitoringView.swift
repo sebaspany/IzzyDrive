@@ -19,7 +19,6 @@ struct MonitoringView: View {
                             cameraCard
                             if battery.isLow { BatteryLowBadge() }
                             banners
-                            if monitor.isCheckInPending { checkInCard }
                             predictionCard
                             PrivacyCard()
                             controls
@@ -32,6 +31,17 @@ struct MonitoringView: View {
                     }
                 }
                 .ignoresSafeArea(edges: [.top, .bottom])
+
+                // Pinned above the scroll view so the prompt is always visible while its deadline runs.
+                if monitor.isCheckInPending {
+                    VStack {
+                        checkInCard
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
 
                 AlertOverlayView(
                     stage: monitor.alertStage,
