@@ -174,7 +174,9 @@ final class MonitoringController: ObservableObject {
     }
 
     private func handle(_ analysis: FrameAnalysis) {
-        guard isMonitoring, gateState == .active else { return }
+        // Drop frames still in flight after the camera stopped.
+        guard isMonitoring, gateState == .active,
+              cameraStatus == .running || cameraStatus == .simulated else { return }
         latestAnalysis = analysis
         if !analysis.faces.isEmpty {
             lastFaceSeenAt = analysis.timestamp
