@@ -211,6 +211,8 @@ final class MonitoringController: ObservableObject {
             inferenceActiveSince = now
             lastFaceSeenAt = nil
             processor.resetTracking()
+            // The response window of a pending check-in only runs while driving.
+            if isCheckInPending, !checkInEscalated { checkInShownAt = now }
         } else {
             // Paused: drop the buffer and Stages 1-2. Stage 3 stays until acknowledged.
             inferenceActiveSince = nil
@@ -252,7 +254,7 @@ final class MonitoringController: ObservableObject {
 
     private func updateCheckIn(_ now: Date) {
         if isCheckInPending {
-            if !checkInEscalated, let shownAt = checkInShownAt,
+            if !checkInEscalated, gateState == .active, let shownAt = checkInShownAt,
                now.timeIntervalSince(shownAt) >= TimeInterval(settings.checkInResponseSeconds) {
                 // No response: escalate to Stage 1. The banner stays until tapped.
                 checkInEscalated = true
