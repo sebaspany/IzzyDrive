@@ -44,6 +44,37 @@ in *Settings → IzzyDrive*.
 To walk through all three alert stages without a model, open Settings → *Model (developer)* and set
 *Placeholder output* to **Always drowsy** (and turn the speed gate off when parked).
 
+## Installing on an iPhone without a Mac (TestFlight)
+
+`.github/workflows/testflight.yml` archives the app on a GitHub macOS runner, signs it with
+Apple's cloud-managed certificates and uploads it to TestFlight. It needs an Apple Developer Program
+membership, but no Mac.
+
+One-time setup:
+
+1. **Bundle ID:** at [developer.apple.com → Identifiers](https://developer.apple.com/account/resources/identifiers/list),
+   register an explicit App ID `com.sebaspany.IzzyDrive`. No extra capabilities are needed. To use a
+   different ID, set the repository variable `IZZYDRIVE_BUNDLE_ID`.
+2. **App record:** in [App Store Connect → Apps](https://appstoreconnect.apple.com/apps), add a new
+   iOS app with that bundle ID. The name must be unique on the App Store; the home-screen name stays
+   "IzzyDrive".
+3. **API key:** in App Store Connect → Users and Access → Integrations → App Store Connect API, create a
+   *Team* key with the **Admin** role (cloud signing needs it). Download the `.p8` file (this is only
+   possible once) and note the Key ID and Issuer ID.
+4. **GitHub secrets:** in the repo's Settings → Secrets and variables → Actions, add:
+
+   | Secret | Value |
+   |---|---|
+   | `APPLE_TEAM_ID` | 10-character Team ID from [developer.apple.com → Membership](https://developer.apple.com/account#MembershipDetailsCard) |
+   | `ASC_KEY_ID` | Key ID of the API key |
+   | `ASC_ISSUER_ID` | Issuer ID shown above the key list |
+   | `ASC_KEY_P8` | Full contents of the `.p8` file, including the `BEGIN`/`END` lines |
+
+To upload a build, run the **TestFlight** workflow from the Actions tab, or push a tag such as
+`testflight-1`. Each run uploads a new build number. After Apple processes it (usually 5–30
+minutes), add yourself under App Store Connect → TestFlight → Internal Testing, then install the
+build from the TestFlight app on the iPhone. Internal testing doesn't need App Review.
+
 ## Dropping in the Core ML model
 
 1. Train and export with `python training/train.py`.
