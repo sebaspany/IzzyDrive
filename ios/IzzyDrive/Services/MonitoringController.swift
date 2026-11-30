@@ -40,7 +40,9 @@ final class MonitoringController: ObservableObject {
     private var lastFaceSeenAt: Date?
     private var nextCheckInAt: Date?
     private var scheduledCheckInMinutes = 0
-    private var checkInShownAt: Date?
+    /// Response time spent driving since the check-in appeared (paused time doesn't count).
+    private var checkInElapsed: TimeInterval = 0
+    private var checkInActiveSince: Date?
     private var checkInEscalated = false
 
     init(settings: AppSettings, location: LocationService) {
@@ -85,7 +87,8 @@ final class MonitoringController: ObservableObject {
         isFaceLost = false
         alertStage = .none
         isCheckInPending = false
-        checkInShownAt = nil
+        checkInElapsed = 0
+        checkInActiveSince = nil
         checkInEscalated = false
         inferenceActiveSince = nil
         lastFaceSeenAt = nil
@@ -148,7 +151,8 @@ final class MonitoringController: ObservableObject {
     /// "Still with me?" banner tapped.
     func respondToCheckIn() {
         isCheckInPending = false
-        checkInShownAt = nil
+        checkInElapsed = 0
+        checkInActiveSince = nil
         checkInEscalated = false
         let previous = engine.stage
         engine.releaseHeldStage1()
@@ -212,10 +216,14 @@ final class MonitoringController: ObservableObject {
             lastFaceSeenAt = nil
             processor.resetTracking()
             // The response window of a pending check-in only runs while driving.
-            if isCheckInPending, !checkInEscalated { checkInShownAt = now }
+            if isCheckInPending, !checkInEscalated { checkInActiveSince = now }
         } else {
             // Paused: drop the buffer and Stages 1-2. Stage 3 stays until acknowledged.
             inferenceActiveSince = nil
+            if let since = checkInActiveSince {
+                checkInElapsed += now.timeIntervalSince(since)
+                checkInActiveSince = nil
+            }
             engine.pauseInference()
             recentPredictions = []
             latestAnalysis = nil
@@ -254,8 +262,8 @@ final class MonitoringController: ObservableObject {
 
     private func updateCheckIn(_ now: Date) {
         if isCheckInPending {
-            if !checkInEscalated, gateState == .active, let shownAt = checkInShownAt,
-               now.timeIntervalSince(shownAt) >= TimeInterval(settings.checkInResponseSeconds) {
+            if !checkInEscalated, let since = checkInActiveSince,
+               checkInElapsed + now.timeIntervalSince(since) >= TimeInterval(settings.checkInResponseSeconds) {
                 // No response: escalate to Stage 1. The banner stays until tapped.
                 checkInEscalated = true
                 let previous = engine.stage
@@ -269,7 +277,8 @@ final class MonitoringController: ObservableObject {
         // Check-ins wait while inference is paused (e.g. stopped at a light).
         guard let due = nextCheckInAt, now >= due, gateState == .active else { return }
         isCheckInPending = true
-        checkInShownAt = now
+        checkInElapsed = 0
+        checkInActiveSince = now
         checkInEscalated = false
         if settings.checkInStyle == .bannerWithSound { sound.playCheckInChime() }
         if settings.hapticsEnabled { haptics.notificationOccurred(.warning) }
