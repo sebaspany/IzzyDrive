@@ -126,6 +126,13 @@ struct AlertEngine {
         }
     }
 
+    /// Frames stopped (camera interrupted, app backgrounded): forget the buffer but keep the current
+    /// stage and its alarm. The escalation clock restarts on the next frame.
+    mutating func suspendFrames() {
+        buffer.removeAll()
+        restartClockOnNextFrame = true
+    }
+
     mutating func reset() {
         clear()
         buffer.removeAll()

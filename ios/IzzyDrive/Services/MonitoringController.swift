@@ -161,12 +161,12 @@ final class MonitoringController: ObservableObject {
     private func cameraStatusChanged(_ status: CameraManager.Status) {
         cameraStatus = status
         guard isMonitoring, status != .running, status != .simulated else { return }
-        // No frames (interrupted / backgrounded): don't let the gap count toward escalation.
-        engine.pauseInference()
+        // No frames (interrupted / backgrounded): keep any active alarm, but drop the stale buffer so
+        // the gap doesn't count toward escalation or recovery.
+        engine.suspendFrames()
         recentPredictions = []
         latestAnalysis = nil
         processor.resetTracking()
-        if engine.stage != alertStage { applyStage(engine.stage) }
     }
 
     private func handle(_ analysis: FrameAnalysis) {
