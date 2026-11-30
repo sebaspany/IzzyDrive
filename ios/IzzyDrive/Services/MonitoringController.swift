@@ -216,7 +216,7 @@ final class MonitoringController: ObservableObject {
         } else {
             // Paused: drop the buffer and Stages 1-2. Stage 3 stays until acknowledged.
             inferenceActiveSince = nil
-            engine.pauseInference(at: now)
+            engine.pauseInference()
             recentPredictions = []
             latestAnalysis = nil
             isFaceLost = false

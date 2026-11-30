@@ -34,9 +34,11 @@ struct AlertEngine {
     private(set) var stage: AlertStage = .none
     private(set) var buffer: [DrowsinessClass] = []
     private(set) var stageEnteredAt: Date?
-    /// Stage 1 raised by `forceStage1` (missed check-in): it stays until `releaseHeldStage1()`
-    /// instead of clearing on recovery frames, and survives `pauseInference()`.
+    /// A missed check-in (`forceStage1`) is unanswered: until `releaseHeldStage1()`, Stage 1 is the
+    /// floor. Recovery frames and `pauseInference()` fall back to Stage 1 instead of clearing.
     private(set) var isStage1Held = false
+    /// Frames stopped; the escalation clock restarts when they resume so the gap doesn't count.
+    private var restartClockOnNextFrame = false
 
     init(config: AlertConfig = AlertConfig()) {
         self.config = config
@@ -54,6 +56,10 @@ struct AlertEngine {
 
     @discardableResult
     mutating func ingest(_ label: DrowsinessClass, at now: Date = Date()) -> AlertStage {
+        if restartClockOnNextFrame {
+            restartClockOnNextFrame = false
+            if stageEnteredAt != nil { stageEnteredAt = now }
+        }
         buffer.append(label)
         if buffer.count > effectiveBufferSize {
             buffer.removeFirst(buffer.count - effectiveBufferSize)
@@ -65,8 +71,12 @@ struct AlertEngine {
                 enter(.stage1, at: now)
             }
         case .stage1, .stage2:
-            if trailingRecoveredCount >= recoveryThreshold, !(stage == .stage1 && isStage1Held) {
-                clear()
+            if trailingRecoveredCount >= recoveryThreshold {
+                if !isStage1Held {
+                    clear()
+                } else if stage == .stage2 {
+                    enter(.stage1, at: now)
+                }
             } else if isDrowsyDominant, let enteredAt = stageEnteredAt {
                 let escalateAfter = stage == .stage1 ? config.stage2EscalationSeconds : config.stage3EscalationSeconds
                 if now.timeIntervalSince(enteredAt) >= escalateAfter {
@@ -85,8 +95,8 @@ struct AlertEngine {
         if stage == .none {
             buffer.removeAll()
             enter(.stage1, at: now)
-            isStage1Held = true
         }
+        if stage != .stage3 { isStage1Held = true }
         return stage
     }
 
@@ -104,12 +114,14 @@ struct AlertEngine {
     }
 
     /// Inference paused (speed gate): forget the buffer and drop Stages 1-2. Stage 3 stays until acknowledged.
-    /// A held Stage 1 also stays (until the check-in is answered), with its escalation clock restarted.
-    mutating func pauseInference(at now: Date = Date()) {
+    /// An unanswered check-in keeps Stage 1; its escalation clock restarts on the next frame.
+    mutating func pauseInference() {
         buffer.removeAll()
-        if stage == .stage1, isStage1Held {
-            stageEnteredAt = now
-        } else if stage != .stage3 {
+        guard stage != .stage3 else { return }
+        if isStage1Held {
+            stage = .stage1
+            restartClockOnNextFrame = true
+        } else {
             clear()
         }
     }
@@ -122,12 +134,12 @@ struct AlertEngine {
     private mutating func enter(_ newStage: AlertStage, at now: Date) {
         stage = newStage
         stageEnteredAt = now
-        isStage1Held = false
     }
 
     private mutating func clear() {
         stage = .none
         stageEnteredAt = nil
         isStage1Held = false
+        restartClockOnNextFrame = false
     }
 }

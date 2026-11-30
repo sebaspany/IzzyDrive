@@ -84,7 +84,7 @@ final class AlertEngineTests: XCTestCase {
         XCTAssertTrue(engine.buffer.isEmpty)
         _ = feed(&engine, .alert, count: 20, from: now)
         XCTAssertEqual(engine.stage, .stage1, "recovery frames must not clear a missed check-in")
-        engine.pauseInference(at: now)
+        engine.pauseInference()
         XCTAssertEqual(engine.stage, .stage1)
         engine.releaseHeldStage1()
         XCTAssertEqual(engine.stage, .none)
@@ -97,5 +97,39 @@ final class AlertEngineTests: XCTestCase {
         engine.releaseHeldStage1()
         XCTAssertEqual(engine.stage, .stage1)
         XCTAssertNotNil(engine.stageEnteredAt)
+    }
+
+    func testHeldStage1ClockRestartsWhenFramesResume() {
+        var engine = AlertEngine()
+        engine.forceStage1(at: t0)
+        engine.pauseInference()
+        let resumed = t0.addingTimeInterval(600)
+        engine.ingest(.drowsy, at: resumed)
+        XCTAssertEqual(engine.stage, .stage1, "time spent paused must not count toward Stage 2")
+        _ = feed(&engine, .drowsy, count: 40, from: resumed)
+        XCTAssertEqual(engine.stage, .stage2)
+    }
+
+    func testUnansweredCheckInFallsBackToStage1() {
+        var engine = AlertEngine()
+        engine.forceStage1(at: t0)
+        var now = feed(&engine, .drowsy, count: 40, from: t0)
+        XCTAssertEqual(engine.stage, .stage2)
+        now = feed(&engine, .alert, count: 10, from: now)
+        XCTAssertEqual(engine.stage, .stage1)
+        _ = feed(&engine, .drowsy, count: 40, from: now)
+        XCTAssertEqual(engine.stage, .stage2)
+        engine.pauseInference()
+        XCTAssertEqual(engine.stage, .stage1)
+        engine.releaseHeldStage1()
+        XCTAssertEqual(engine.stage, .none)
+    }
+
+    func testMissedCheckInDuringDrowsyStage1IsHeld() {
+        var engine = AlertEngine()
+        let now = feed(&engine, .drowsy, count: 5, from: t0)
+        engine.forceStage1(at: now)
+        _ = feed(&engine, .alert, count: 10, from: now)
+        XCTAssertEqual(engine.stage, .stage1)
     }
 }
