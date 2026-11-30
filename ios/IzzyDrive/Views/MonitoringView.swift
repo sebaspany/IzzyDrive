@@ -46,6 +46,10 @@ struct MonitoringView: View {
                 .environmentObject(settings)
                 .environmentObject(monitor)
         }
+        // Never let the Settings sheet cover an alert.
+        .onChange(of: monitor.alertStage) { stage in
+            if stage != .none { showSettings = false }
+        }
     }
 
     // MARK: - Camera card: preview, face box, status, timer and speed
