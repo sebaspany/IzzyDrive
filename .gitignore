@@ -2,10 +2,11 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+.idea
 
 # Datasets and generated artifacts
 data/
-models/*
+#models/*
 !models/.gitkeep
 
 # Xcode

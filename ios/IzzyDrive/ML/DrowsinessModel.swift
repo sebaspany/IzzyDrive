@@ -16,11 +16,10 @@ import Foundation
 // How to swap in the real model:
 //
 //   1. Train and export:  python training/train.py
-//      This writes models/IzzyDrive.mlpackage (iOS 15+ ML Program). A neural-network
-//      models/IzzyDrive.mlmodel works the same way.
+//      This writes models/IzzyDrive.mlmodel (Core ML neural-network format).
 //
-//   2. Build the app. The "Compile Core ML model" build phase finds models/IzzyDrive.mlmodel
-//      (or .mlpackage), compiles it with `xcrun coremlcompiler` and bundles IzzyDrive.mlmodelc.
+//   2. Build the app. The "Compile Core ML model" build phase finds models/IzzyDrive.mlmodel,
+//      compiles it with `xcrun coremlcompiler` and bundles IzzyDrive.mlmodelc.
 //      Don't also drag the model into the Xcode project: the generated `IzzyDrive` class would
 //      clash with the app module name, and the bundle would contain two copies.
 //
@@ -90,7 +89,7 @@ enum PlaceholderSimulation: String, CaseIterable, Identifiable {
 enum PlaceholderModel {
     static let simulation = Locked(PlaceholderSimulation.random)
 
-    /// True when the build phase bundled a compiled IzzyDrive model (models/IzzyDrive.mlmodel or .mlpackage).
+    /// True when the build phase bundled a compiled IzzyDrive model.
     static var isTrainedModelBundled: Bool {
         Bundle.main.url(forResource: "IzzyDrive", withExtension: "mlmodelc") != nil
     }

@@ -8,7 +8,7 @@ extracted from video clips, exported to Core ML for on-device iOS inference.
 | Path | Purpose |
 | --- | --- |
 | `data-prep/prepare_dataset.py` | Samples frames from MP4 clips, detects/crops faces with MediaPipe, writes JPEGs + `labels.csv` |
-| `training/train.py` | Fine-tunes a MobileNetV3-Small head, saves `models/best.pt`, exports `models/IzzyDrive.mlpackage` |
+| `training/train.py` | Fine-tunes a MobileNetV3-Small head, saves `models/best.pt`, exports `models/IzzyDrive.mlmodel` |
 | `ios/` | SwiftUI iPhone app that runs the model on the front camera — see [`ios/README.md`](ios/README.md) |
 | `models/` | Generated artifacts (checkpoints, Core ML model, BlazeFace detector) — git-ignored |
 
@@ -59,16 +59,18 @@ python training/train.py
   3 epochs without validation-loss improvement.
 - Saves the best checkpoint by validation accuracy to `models/best.pt`, then prints the confusion
   matrix and per-class precision/recall.
-- Converts the best checkpoint to Core ML (`minimum_deployment_target=iOS15`) at
-  `models/IzzyDrive.mlpackage`. The model takes a 224x224 RGB image named `image` (normalisation is
-  built in) and outputs a class label plus per-class probabilities. iOS 15+ targets produce an
-  ML Program, which Core ML only stores in the `.mlpackage` format; Xcode accepts it the same way as
-  an `.mlmodel`. Use `--skip-coreml` to skip the export.
+- Converts the best checkpoint to a Core ML neural-network model at `models/IzzyDrive.mlmodel`
+  (`minimum_deployment_target=iOS14`). The model takes a 224x224 RGB image named `image`
+  (normalisation is built in) and outputs a class label plus per-class probabilities. Use
+  `--skip-coreml` to skip the export.
+- If training has already completed but export needs to be retried, run
+  `python training/train.py --export-only`. This reuses `models/best.pt` without loading the dataset
+  or training again.
 
 ## 3. Run on iPhone
 
-Open `ios/IzzyDrive.xcodeproj` in Xcode 15+. With `models/IzzyDrive.mlmodel` (or the exported
-`.mlpackage`) in place, the build compiles it into the app; then replace the placeholder
+Open `ios/IzzyDrive.xcodeproj` in Xcode 15+. With `models/IzzyDrive.mlmodel` in place, the build
+compiles it into the app; then replace the placeholder
 `runDrowsinessModel(image:)` as described in [`ios/README.md`](ios/README.md).
 
 ## Notes
@@ -80,4 +82,5 @@ Open `ios/IzzyDrive.xcodeproj` in Xcode 15+. With `models/IzzyDrive.mlmodel` (or
 - **CPU-only training:** no GPU is required. Only the small classifier head is trained, so CPU training
   is practical, just slower (data loading and the frozen backbone's forward pass dominate). A CUDA or
   Apple-silicon (MPS) device is used automatically if available; force one with `--device cpu|cuda|mps`.
-- Core ML conversion works on Linux and macOS; running predictions on the converted model requires macOS.
+- Running predictions on the converted model requires macOS. The `.mlmodel` neural-network export
+  avoids the ML Program package blob writer, which may be unavailable in the training environment.

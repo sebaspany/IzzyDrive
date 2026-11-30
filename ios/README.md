@@ -81,10 +81,9 @@ build from the TestFlight app on the iPhone. Internal testing doesn't need App R
 
 1. Train and export with `python training/train.py`.
 2. Put the model at **`models/IzzyDrive.mlmodel`** in the repo root (next to `ios/`).
-   `training/train.py` currently writes `models/IzzyDrive.mlpackage` (iOS 15 ML Program); that file
-   works too, no renaming needed. `models/` is git-ignored.
+   `training/train.py` writes this neural-network model directly. `models/` is git-ignored.
 3. Build. The *Compile Core ML model* build phase runs `xcrun coremlcompiler compile` on
-   `models/IzzyDrive.mlmodel` (or `.mlpackage` when there is no `.mlmodel`) and copies
+   `models/IzzyDrive.mlmodel` and copies
    `IzzyDrive.mlmodelc` into the app bundle. Settings → *Model* then shows “IzzyDrive.mlmodelc bundled”.
    Don't also drag the model into the Xcode project.
 4. Replace the body of `runDrowsinessModel(image:)` with the Core ML + Vision code given in the

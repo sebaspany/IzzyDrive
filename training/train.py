@@ -4,7 +4,7 @@
 Reads <data>/labels.csv produced by data-prep/prepare_dataset.py, trains a
 3-class classifier (alert / low_vigilant / drowsy) on CPU or GPU, saves the
 best checkpoint (by validation accuracy) to models/best.pt and converts it to
-models/IzzyDrive.mlpackage (an iOS 15+ ML Program).
+models/IzzyDrive.mlmodel (a Core ML neural-network model).
 """
 
 from __future__ import annotations
@@ -160,8 +160,8 @@ def export_coreml(model: nn.Module, image_size: int, output_path: Path) -> None:
         inputs=[ct.ImageType(name="image", shape=example.shape, scale=1 / 255.0,
                              color_layout=ct.colorlayout.RGB)],
         classifier_config=ct.ClassifierConfig(list(CLASSES)),
-        # iOS15+ targets always produce an ML Program, which Core ML stores as .mlpackage.
-        minimum_deployment_target=ct.target.iOS15,
+        # iOS 14 selects the neural-network format, avoiding ML Program blob writing.
+        minimum_deployment_target=ct.target.iOS14,
     )
     mlmodel.short_description = "IzzyDrive driver vigilance classifier (MobileNetV3-Small)"
     mlmodel.input_description["image"] = f"{image_size}x{image_size} RGB face crop"
@@ -171,13 +171,23 @@ def export_coreml(model: nn.Module, image_size: int, output_path: Path) -> None:
     mlmodel.save(str(output_path))
 
 
+def export_saved_checkpoint(checkpoint_path: Path, output_path: Path, fallback_image_size: int) -> None:
+    checkpoint = torch.load(checkpoint_path, map_location="cpu")
+    if checkpoint.get("classes") != list(CLASSES):
+        raise ValueError(f"{checkpoint_path} does not contain the expected classes: {list(CLASSES)}")
+    model = build_model(len(CLASSES), pretrained=False)
+    model.load_state_dict(checkpoint["model_state_dict"])
+    image_size = int(checkpoint.get("image_size", fallback_image_size))
+    export_coreml(model, image_size, output_path)
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data", type=Path, default=REPO_ROOT / "data" / "frames",
                         help="Prepared dataset folder containing labels.csv (default: %(default)s)")
     parser.add_argument("--labels", type=Path, default=None, help="Path to labels.csv (default: <data>/labels.csv)")
     parser.add_argument("--models-dir", type=Path, default=REPO_ROOT / "models",
-                        help="Where best.pt and IzzyDrive.mlpackage are written (default: %(default)s)")
+                        help="Where best.pt and IzzyDrive.mlmodel are written (default: %(default)s)")
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-4)
@@ -188,7 +198,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--num-workers", type=int, default=2)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default="auto", help="auto, cpu, cuda or mps (default: %(default)s)")
-    parser.add_argument("--skip-coreml", action="store_true", help="Skip the Core ML export step")
+    export_group = parser.add_mutually_exclusive_group()
+    export_group.add_argument("--skip-coreml", action="store_true", help="Skip the Core ML export step")
+    export_group.add_argument("--export-only", action="store_true",
+                              help="Export an existing best.pt without retraining")
     return parser.parse_args(argv)
 
 
@@ -209,7 +222,20 @@ def main(argv: list[str] | None = None) -> int:
     labels_path = (args.labels or data_dir / "labels.csv").expanduser().resolve()
     models_dir = args.models_dir.expanduser().resolve()
     checkpoint_path = models_dir / "best.pt"
-    coreml_path = models_dir / "IzzyDrive.mlpackage"
+    coreml_path = models_dir / "IzzyDrive.mlmodel"
+
+    if args.export_only:
+        if not checkpoint_path.is_file():
+            print(f"ERROR: {checkpoint_path} not found; train a model first.", file=sys.stderr)
+            return 1
+        print(f"Exporting existing checkpoint to Core ML: {coreml_path}")
+        try:
+            export_saved_checkpoint(checkpoint_path, coreml_path, args.image_size)
+        except Exception as error:
+            print(f"ERROR: Core ML export failed: {error}", file=sys.stderr)
+            return 1
+        print(f"Saved {coreml_path}")
+        return 0
 
     if not labels_path.is_file():
         print(f"ERROR: {labels_path} not found. Run data-prep/prepare_dataset.py first.", file=sys.stderr)
