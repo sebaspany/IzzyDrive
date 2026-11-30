@@ -34,6 +34,9 @@ struct AlertEngine {
     private(set) var stage: AlertStage = .none
     private(set) var buffer: [DrowsinessClass] = []
     private(set) var stageEnteredAt: Date?
+    /// Stage 1 raised by `forceStage1` (missed check-in): it stays until `releaseHeldStage1()`
+    /// instead of clearing on recovery frames, and survives `pauseInference()`.
+    private(set) var isStage1Held = false
 
     init(config: AlertConfig = AlertConfig()) {
         self.config = config
@@ -62,7 +65,7 @@ struct AlertEngine {
                 enter(.stage1, at: now)
             }
         case .stage1, .stage2:
-            if trailingRecoveredCount >= recoveryThreshold {
+            if trailingRecoveredCount >= recoveryThreshold, !(stage == .stage1 && isStage1Held) {
                 clear()
             } else if isDrowsyDominant, let enteredAt = stageEnteredAt {
                 let escalateAfter = stage == .stage1 ? config.stage2EscalationSeconds : config.stage3EscalationSeconds
@@ -79,13 +82,19 @@ struct AlertEngine {
     /// Raise Stage 1 without drowsy predictions (e.g. a missed check-in).
     @discardableResult
     mutating func forceStage1(at now: Date = Date()) -> AlertStage {
-        if stage == .none { enter(.stage1, at: now) }
+        if stage == .none {
+            buffer.removeAll()
+            enter(.stage1, at: now)
+            isStage1Held = true
+        }
         return stage
     }
 
-    /// Dismiss Stage 1 only (e.g. the driver answered a check-in). Higher stages are untouched.
-    mutating func dismissStage1() {
-        if stage == .stage1 { clear() }
+    /// The driver answered the check-in: clear a Stage 1 raised by `forceStage1`. A Stage 1 caused
+    /// by drowsy frames, and higher stages, are untouched.
+    mutating func releaseHeldStage1() {
+        if stage == .stage1, isStage1Held { clear() }
+        isStage1Held = false
     }
 
     /// Explicit acknowledgement (tap or wake word). Clears every stage, including Stage 3.
@@ -95,9 +104,14 @@ struct AlertEngine {
     }
 
     /// Inference paused (speed gate): forget the buffer and drop Stages 1-2. Stage 3 stays until acknowledged.
-    mutating func pauseInference() {
+    /// A held Stage 1 also stays (until the check-in is answered), with its escalation clock restarted.
+    mutating func pauseInference(at now: Date = Date()) {
         buffer.removeAll()
-        if stage != .stage3 { clear() }
+        if stage == .stage1, isStage1Held {
+            stageEnteredAt = now
+        } else if stage != .stage3 {
+            clear()
+        }
     }
 
     mutating func reset() {
@@ -108,10 +122,12 @@ struct AlertEngine {
     private mutating func enter(_ newStage: AlertStage, at now: Date) {
         stage = newStage
         stageEnteredAt = now
+        isStage1Held = false
     }
 
     private mutating func clear() {
         stage = .none
         stageEnteredAt = nil
+        isStage1Held = false
     }
 }

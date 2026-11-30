@@ -76,11 +76,26 @@ final class AlertEngineTests: XCTestCase {
         XCTAssertEqual(engine.buffer.count, 6)
     }
 
-    func testForcedStage1FromMissedCheckIn() {
+    func testMissedCheckInStage1HoldsUntilReleased() {
         var engine = AlertEngine()
-        engine.forceStage1(at: t0)
+        let now = feed(&engine, .alert, count: 8, from: t0)
+        engine.forceStage1(at: now)
         XCTAssertEqual(engine.stage, .stage1)
-        _ = feed(&engine, .alert, count: 6, from: t0)
+        XCTAssertTrue(engine.buffer.isEmpty)
+        _ = feed(&engine, .alert, count: 20, from: now)
+        XCTAssertEqual(engine.stage, .stage1, "recovery frames must not clear a missed check-in")
+        engine.pauseInference(at: now)
+        XCTAssertEqual(engine.stage, .stage1)
+        engine.releaseHeldStage1()
         XCTAssertEqual(engine.stage, .none)
+    }
+
+    func testCheckInReplyKeepsDrowsyStage1() {
+        var engine = AlertEngine()
+        _ = feed(&engine, .drowsy, count: 5, from: t0)
+        XCTAssertEqual(engine.stage, .stage1)
+        engine.releaseHeldStage1()
+        XCTAssertEqual(engine.stage, .stage1)
+        XCTAssertNotNil(engine.stageEnteredAt)
     }
 }

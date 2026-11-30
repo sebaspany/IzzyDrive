@@ -150,10 +150,9 @@ final class MonitoringController: ObservableObject {
         isCheckInPending = false
         checkInShownAt = nil
         checkInEscalated = false
-        if engine.stage == .stage1 {
-            engine.dismissStage1()
-            applyStage(.none)
-        }
+        let previous = engine.stage
+        engine.releaseHeldStage1()
+        if engine.stage != previous { applyStage(engine.stage) }
         scheduleNextCheckIn(from: Date())
     }
 
@@ -204,7 +203,7 @@ final class MonitoringController: ObservableObject {
         } else {
             // Paused: drop the buffer and Stages 1-2. Stage 3 stays until acknowledged.
             inferenceActiveSince = nil
-            engine.pauseInference()
+            engine.pauseInference(at: now)
             recentPredictions = []
             latestAnalysis = nil
             isFaceLost = false
