@@ -4,17 +4,19 @@
 Expected source layout (the unzipped UTA-RLDD Kaggle dataset):
 
     <source>/
+        Fold1_part1/Fold1_part1/01/0.mov, 5.mov, 10.mov
+        Fold1_part1/Fold1_part1/04/0.mp4, 5.mp4, 10.mp4
         Folder1_part1/01_0.mp4, 01_5.mp4, 01_10.mp4, ...
         Folder1_part2/...
         ...
         Folder4_part2/...
 
-<source> is searched recursively for .mp4 files. The class is taken from the
-trailing `_<number>` of each filename stem:
+<source> is searched recursively for .mp4 and .mov files. The class is taken
+from the filename stem, either a number on its own or a trailing `_<number>`:
 
-    *_0.mp4  -> alert
-    *_5.mp4  -> low_vigilant
-    *_10.mp4 -> drowsy
+    0 or *_0   -> alert
+    5 or *_5   -> low_vigilant
+    10 or *_10 -> drowsy
 
 Videos with any other suffix are skipped with a warning.
 
@@ -47,8 +49,8 @@ from tqdm import tqdm
 
 CLASSES = ("alert", "low_vigilant", "drowsy")
 SUFFIX_TO_CLASS = {0: "alert", 5: "low_vigilant", 10: "drowsy"}
-CLASS_SUFFIX_PATTERN = re.compile(r"_(\d+)$")
-VIDEO_EXTENSIONS = {".mp4"}
+CLASS_SUFFIX_PATTERN = re.compile(r"(?:^|_)(\d+)$")
+VIDEO_EXTENSIONS = {".mp4", ".mov"}
 LABELS_FILENAME = "labels.csv"
 COMPLETED_CLIPS_FILENAME = "completed_clips.txt"
 LABEL_COLUMNS = ("filename", "class", "source_clip")
@@ -203,14 +205,14 @@ def crop_face(
 
 
 def discover_clips(source: Path, max_clips: int | None) -> dict[str, list[Path]]:
-    """Group every video under `source` by the class encoded in its filename suffix."""
+    """Group videos by the class encoded in their filename stem."""
     plan: dict[str, list[Path]] = {cls: [] for cls in CLASSES}
     videos = sorted(p for p in source.rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS)
     for clip in videos:
         match = CLASS_SUFFIX_PATTERN.search(clip.stem)
         cls = SUFFIX_TO_CLASS.get(int(match.group(1))) if match else None
         if cls is None:
-            log.warning("Skipping %s: filename suffix does not map to a class (expected _0, _5 or _10)",
+            log.warning("Skipping %s: filename does not map to a class (expected 0, 5, 10 or a suffix _0, _5, _10)",
                         clip.relative_to(source).as_posix())
             continue
         plan[cls].append(clip)
@@ -394,8 +396,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--source", type=Path, default=REPO_ROOT / "data" / "raw",
-                        help="Unzipped UTA-RLDD folder containing the Folder*_part* directories; searched recursively "
-                             "for *_0.mp4 (alert), *_5.mp4 (low_vigilant), *_10.mp4 (drowsy) (default: %(default)s)")
+                        help="Unzipped UTA-RLDD folder; searched recursively for .mp4 and .mov files named "
+                             "0, 5, 10 or ending in _0, _5, _10 (default: %(default)s)")
     parser.add_argument("--output", type=Path, default=REPO_ROOT / "data" / "frames",
                         help="Output folder for face crops and labels.csv (default: %(default)s)")
     parser.add_argument("--frame-interval", type=float, default=0.5,
@@ -447,7 +449,7 @@ def main(argv: list[str] | None = None) -> int:
     if missing:
         log.warning("No clips found under %s for class(es): %s", source, ", ".join(missing))
     if not plan:
-        log.error("No *_0.mp4 / *_5.mp4 / *_10.mp4 clips found under %s", source)
+        log.error("No .mp4 or .mov clips named 0, 5, 10 or ending in _0, _5, _10 found under %s", source)
         return 1
     for cls, clips in plan.items():
         log.info("%s: %d clip(s)", cls, len(clips))

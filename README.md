@@ -20,11 +20,11 @@ pip install -r requirements.txt
 
 ## 1. Prepare the dataset
 
-Point `--source` at the unzipped UTA-RLDD Kaggle folder that contains the `Folder1_part1`,
-`Folder1_part2`, ..., `Folder4_part2` directories. It is searched recursively for `.mp4` files, and the
-class comes from the filename suffix: `*_0.mp4` → `alert`, `*_5.mp4` → `low_vigilant`,
-`*_10.mp4` → `drowsy` (e.g. `Folder1_part1/01_0.mp4`). Videos with any other suffix are skipped with a
-warning.
+Point `--source` at the unzipped UTA-RLDD Kaggle folder. It is searched recursively for `.mp4`
+and `.mov` files (extensions are case-insensitive). The class comes from the filename: `0` or a
+suffix of `_0` → `alert`, `5` or `_5` → `low_vigilant`, and `10` or `_10` → `drowsy`.
+For example, `Fold1_part1/Fold1_part1/01/0.mov` and `Folder1_part1/01_0.mp4` are both alert clips.
+Videos with other filenames are skipped with a warning.
 
 ```bash
 python data-prep/prepare_dataset.py --source /path/to/uta-rldd-unzipped-folder
