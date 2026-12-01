@@ -219,14 +219,17 @@ final class MonitoringController: ObservableObject {
         smoothedPrediction = smoothed
         perclos = eyes.perclos
         eyesMeasured = analysis.eyeOpenness != nil
+        let closedFor = eyes.closedDuration(at: now)
+        let evidence = settings.evidenceConfig
         let label = DrowsinessEvidence.label(
             model: smoothed.label,
             perclos: eyes.perclos,
-            closedFor: eyes.closedDuration(at: now),
-            config: settings.evidenceConfig
+            closedFor: closedFor,
+            config: evidence
         )
+        let eyesClosedLong = DrowsinessEvidence.isLongClosure(closedFor: closedFor, config: evidence)
         let previous = engine.stage
-        let stage = engine.ingest(label, at: now)
+        let stage = engine.ingest(label, eyesClosedLong: eyesClosedLong, at: now)
         recentPredictions = engine.buffer
         if stage != previous { applyStage(stage) }
     }
