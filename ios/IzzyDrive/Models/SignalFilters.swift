@@ -48,7 +48,8 @@ struct EyeClosureConfig: Equatable {
 struct EyeClosureTracker {
     var config: EyeClosureConfig
     private var history: [(time: Date, openness: Float)] = []
-    private var states: [(time: Date, closed: Bool?)] = []
+    /// Every frame in the PERCLOS window; openness is nil when the eyes couldn't be measured.
+    private var frames: [(time: Date, openness: Float?)] = []
     private(set) var baseline: Float?
     private(set) var closedSince: Date?
     private(set) var lastOpenness: Float?
@@ -71,26 +72,29 @@ struct EyeClosureTracker {
             baseline = nil
         }
 
-        var closed: Bool?
-        if let openness, let baseline, baseline > 0 {
-            closed = openness < baseline * config.closedRatio
-        }
-        states.append((now, closed))
-        states.removeAll { now.timeIntervalSince($0.time) > config.windowSeconds }
+        frames.append((now, openness))
+        frames.removeAll { now.timeIntervalSince($0.time) > config.windowSeconds }
 
-        if closed == true {
+        if let openness, isClosed(openness) {
             if closedSince == nil { closedSince = now }
         } else {
             closedSince = nil
         }
     }
 
-    /// Fraction (0...1) of measured samples in the window with closed eyes, or nil when fewer than
-    /// half of the samples could be measured.
+    private func isClosed(_ openness: Float) -> Bool {
+        guard let baseline, baseline > 0 else { return false }
+        return openness < baseline * config.closedRatio
+    }
+
+    /// Fraction (0...1) of measured frames in the window with closed eyes, judged against the current
+    /// baseline (so frames from before the baseline existed count too). Nil without a baseline or when
+    /// fewer than half of the frames could be measured.
     var perclos: Float? {
-        let known = states.compactMap(\.closed)
-        guard known.count >= 4, known.count * 2 >= states.count else { return nil }
-        return Float(known.filter { $0 }.count) / Float(known.count)
+        guard baseline != nil else { return nil }
+        let known = frames.compactMap(\.openness)
+        guard known.count >= 4, known.count * 2 >= frames.count else { return nil }
+        return Float(known.filter(isClosed).count) / Float(known.count)
     }
 
     func closedDuration(at now: Date) -> TimeInterval {
@@ -99,19 +103,33 @@ struct EyeClosureTracker {
 
     mutating func reset() {
         history.removeAll()
-        states.removeAll()
+        frames.removeAll()
         baseline = nil
         closedSince = nil
         lastOpenness = nil
     }
 
-    /// Height / width of an eye outline (Vision landmark points in pixel coordinates).
+    /// Height / width of an eye outline (Vision landmark points in pixel coordinates), measured along
+    /// the eye's own axis (its two farthest-apart points) so head tilt doesn't change it.
     static func openness(of eye: [CGPoint]) -> Float? {
-        guard eye.count >= 4,
-              let minX = eye.map(\.x).min(), let maxX = eye.map(\.x).max(),
-              let minY = eye.map(\.y).min(), let maxY = eye.map(\.y).max(),
-              maxX - minX > 0 else { return nil }
-        return Float((maxY - minY) / (maxX - minX))
+        guard eye.count >= 4 else { return nil }
+        var corners = (eye[0], eye[1])
+        var widthSquared: CGFloat = 0
+        for i in eye.indices {
+            for j in eye.indices where j > i {
+                let dx = eye[j].x - eye[i].x, dy = eye[j].y - eye[i].y
+                if dx * dx + dy * dy > widthSquared {
+                    widthSquared = dx * dx + dy * dy
+                    corners = (eye[i], eye[j])
+                }
+            }
+        }
+        guard widthSquared > 0 else { return nil }
+        let width = widthSquared.squareRoot()
+        let axis = CGPoint(x: (corners.1.x - corners.0.x) / width, y: (corners.1.y - corners.0.y) / width)
+        let offsets = eye.map { ($0.x - corners.0.x) * -axis.y + ($0.y - corners.0.y) * axis.x }
+        guard let low = offsets.min(), let high = offsets.max() else { return nil }
+        return Float((high - low) / width)
     }
 }
 

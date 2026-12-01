@@ -49,8 +49,7 @@ final class SignalFiltersTests: XCTestCase {
         XCTAssertEqual(tracker.baseline ?? 0, 0.3, accuracy: 0.001)
         XCTAssertEqual(tracker.perclos ?? -1, 0, accuracy: 0.001, "open eyes against own baseline")
         now = feed(&tracker, 0.1, count: 10, from: now)
-        // 7 samples before the baseline existed are unknown; 3 open, 10 closed.
-        XCTAssertEqual(tracker.perclos ?? -1, 10.0 / 13.0, accuracy: 0.001)
+        XCTAssertEqual(tracker.perclos ?? -1, 0.5, accuracy: 0.001)
         XCTAssertEqual(tracker.closedDuration(at: now - 0.25), 2.25, accuracy: 0.001)
     }
 
@@ -61,6 +60,12 @@ final class SignalFiltersTests: XCTestCase {
         XCTAssertGreaterThan(tracker.closedDuration(at: now), 0)
         now = feed(&tracker, 0.3, count: 1, from: now)
         XCTAssertEqual(tracker.closedDuration(at: now), 0)
+    }
+
+    func testPerclosAvailableAsSoonAsBaselineExists() {
+        var tracker = EyeClosureTracker()
+        _ = feed(&tracker, 0.3, count: 8, from: t0)
+        XCTAssertEqual(tracker.perclos ?? -1, 0, accuracy: 0.001, "frames used to learn the baseline count")
     }
 
     func testNoBaselineUntilEnoughSamples() {
@@ -81,9 +86,12 @@ final class SignalFiltersTests: XCTestCase {
     }
 
     func testOpennessOfEyeOutline() {
-        let eye = [CGPoint(x: 0, y: 0), CGPoint(x: 10, y: 0), CGPoint(x: 10, y: 3), CGPoint(x: 0, y: 3)]
+        let eye = [CGPoint(x: 0, y: 0), CGPoint(x: 5, y: 1.5), CGPoint(x: 10, y: 0), CGPoint(x: 5, y: -1.5)]
         XCTAssertEqual(EyeClosureTracker.openness(of: eye) ?? 0, 0.3, accuracy: 0.001)
         XCTAssertNil(EyeClosureTracker.openness(of: Array(eye.prefix(3))))
+        let angle = CGFloat.pi / 6
+        let tilted = eye.map { CGPoint(x: $0.x * cos(angle) - $0.y * sin(angle), y: $0.x * sin(angle) + $0.y * cos(angle)) }
+        XCTAssertEqual(EyeClosureTracker.openness(of: tilted) ?? 0, 0.3, accuracy: 0.001, "head tilt must not change openness")
     }
 
     // MARK: DrowsinessEvidence
