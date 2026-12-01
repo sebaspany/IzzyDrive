@@ -209,4 +209,20 @@ final class AlertEngineTests: XCTestCase {
         frame(at: now, closedFor: 0)
         XCTAssertEqual(engine.stage, .none, "normal recovery after recoverySeconds")
     }
+
+    func testCheckInReplyAfterLongEyeClosureKeepsWarningUntilRecovery() {
+        var engine = AlertEngine()
+        engine.forceStage1(at: t0)
+        var now = t0
+        // Eyes closed long enough for Stage 1 on their own, then reopened for 1 s.
+        engine.ingest(.drowsy, eyesClosedLong: true, at: now)
+        now = feed(&engine, .alert, count: 4, from: now + 0.25)
+        engine.releaseHeldStage1(at: now)
+        XCTAssertEqual(engine.stage, .stage1, "the closure still warrants Stage 1 after the check-in reply")
+        XCTAssertFalse(engine.isStage1Held)
+        now = feed(&engine, .alert, count: 8, from: now)
+        XCTAssertEqual(engine.stage, .stage1)
+        _ = feed(&engine, .alert, count: 1, from: now)
+        XCTAssertEqual(engine.stage, .none, "normal recovery after recoverySeconds")
+    }
 }
