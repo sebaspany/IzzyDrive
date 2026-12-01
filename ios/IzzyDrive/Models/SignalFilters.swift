@@ -91,7 +91,7 @@ struct EyeClosureTracker {
     /// baseline (so frames from before the baseline existed count too). Nil without a baseline or when
     /// fewer than half of the frames could be measured.
     var perclos: Float? {
-        guard baseline != nil else { return nil }
+        guard let baseline, baseline > 0 else { return nil }
         let known = frames.compactMap(\.openness)
         guard known.count >= 4, known.count * 2 >= frames.count else { return nil }
         return Float(known.filter(isClosed).count) / Float(known.count)
