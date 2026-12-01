@@ -21,6 +21,11 @@ enum Formatting {
         return String(format: "%.0f", value)
     }
 
+    /// "3 s" or "2.5 s".
+    static func seconds(_ value: TimeInterval) -> String {
+        value.rounded() == value ? String(format: "%.0f s", value) : String(format: "%.1f s", value)
+    }
+
     static func speedUnit(metric: Bool) -> String { metric ? "km/h" : "mph" }
 
     /// Converts an mph threshold for display in the chosen unit.

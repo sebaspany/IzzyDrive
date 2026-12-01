@@ -10,6 +10,8 @@ struct FrameAnalysis {
     let faces: [CGRect]
     /// The face that was cropped and classified, if any.
     let trackedFace: CGRect?
+    /// Mean eye openness (height / width of the eye outline) of the tracked face; nil when not measurable.
+    let eyeOpenness: Float?
     /// Upright frame size in pixels.
     let imageSize: CGSize
     let timestamp: Date
@@ -62,30 +64,48 @@ final class FrameProcessor {
         let request = VNDetectFaceRectanglesRequest()
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
         try? handler.perform([request])
-        let faces = (request.results ?? []).map(\.boundingBox)
+        let observations = request.results ?? []
+        let faces = observations.map(\.boundingBox)
 
         // 2. Lock onto the previously tracked face, else the largest / most centred one.
         let primary = FaceSelection.primaryFace(in: faces, previous: trackedFace.value)
         trackedFace.value = primary
 
-        // 3. Padded face crop, or the full frame when no face is visible.
         let image = CIImage(cvPixelBuffer: pixelBuffer)
         let extent = image.extent
+
+        // 3. Eye openness from face landmarks of the tracked face (for the eye-closure check).
+        var eyeOpenness: Float?
+        if let primary, let observation = observations.first(where: { $0.boundingBox == primary }) {
+            let landmarksRequest = VNDetectFaceLandmarksRequest()
+            landmarksRequest.inputFaceObservations = [observation]
+            try? handler.perform([landmarksRequest])
+            if let landmarks = landmarksRequest.results?.first?.landmarks {
+                let eyes = [landmarks.leftEye, landmarks.rightEye].compactMap { region in
+                    region.flatMap { EyeClosureTracker.openness(of: $0.pointsInImage(imageSize: extent.size)) }
+                }
+                if !eyes.isEmpty { eyeOpenness = eyes.reduce(0, +) / Float(eyes.count) }
+            }
+        }
+
+        // 4. Padded face crop (box aligned to data-prep's detector), or the full frame when no face is visible.
         var cropRect = extent
         if let primary,
-           let faceRect = FaceSelection.paddedCropRect(for: primary, imageSize: extent.size, padding: padding) {
+           let faceRect = FaceSelection.paddedCropRect(for: FaceSelection.trainingAlignedBox(primary),
+                                                       imageSize: extent.size, padding: padding) {
             // Vision and Core Image both use a bottom-left origin, so the rect maps directly.
             cropRect = faceRect.offsetBy(dx: extent.minX, dy: extent.minY)
         }
         guard let cgImage = ciContext.createCGImage(image, from: cropRect) else { return nil }
 
-        // 4. Classify (placeholder until the Core ML model is dropped in).
+        // 5. Classify.
         let prediction = runDrowsinessModel(image: cgImage)
 
         return FrameAnalysis(
             prediction: prediction,
             faces: faces,
             trackedFace: cropRect == extent ? nil : primary,
+            eyeOpenness: eyeOpenness,
             imageSize: extent.size,
             timestamp: Date()
         )

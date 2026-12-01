@@ -40,4 +40,11 @@ final class FaceSelectionTests: XCTestCase {
     func testLabelsMatchTrainingClasses() {
         XCTAssertEqual(DrowsinessClass.allCases.map(\.rawValue), ["alert", "low_vigilant", "drowsy"])
     }
+
+    func testTrainingAlignedBoxShrinksAndShiftsDown() {
+        let box = FaceSelection.trainingAlignedBox(CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4))
+        XCTAssertEqual(box.width, 0.4 * 0.956, accuracy: 0.0001)
+        XCTAssertEqual(box.midX, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(box.midY, 0.4 - 0.4 * 0.016, accuracy: 0.0001)
+    }
 }

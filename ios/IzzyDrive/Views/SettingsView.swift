@@ -24,9 +24,18 @@ struct SettingsView: View {
                 speedSection
                 alertSection
                 checkInSection
-                detectionSection
+                eyeCheckSection
                 displaySection
-                modelSection
+                Section {
+                    NavigationLink {
+                        AdvancedSettingsView()
+                    } label: {
+                        Label("Advanced", systemImage: "slider.horizontal.3")
+                    }
+                } footer: {
+                    Text("Timing of the alert stages, smoothing, eye-closure tuning and model test output.")
+                }
+                .listRowBackground(Theme.surface)
                 lowLightSection
                 aboutSection
                 Section {
@@ -34,10 +43,7 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Theme.surface)
             }
-            .hiddenScrollBackground()
-            .background(Theme.background.ignoresSafeArea())
-            .foregroundColor(Theme.ink)
-            .tint(Theme.accent)
+            .themedForm()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -116,42 +122,19 @@ struct SettingsView: View {
         .listRowBackground(Theme.surface)
     }
 
-    private var detectionSection: some View {
+    private var eyeCheckSection: some View {
         Section {
-            Stepper(value: $settings.inferenceFramesPerSecond, in: 1...15) {
-                LabeledValue("Frames analysed per second", "\(settings.inferenceFramesPerSecond)")
+            Toggle("Confirm with eye closure", isOn: $settings.eyeClosureCheckEnabled)
+            Stepper(value: $settings.perclosThresholdPercent, in: 5...80, step: 5) {
+                LabeledValue("Eyes closed at least", "\(settings.perclosThresholdPercent)% of time")
             }
-            Stepper(value: $settings.predictionBufferSize, in: 5...10) {
-                LabeledValue("Prediction buffer", "\(settings.predictionBufferSize) frames")
-            }
-            Stepper(value: $settings.stage1DrowsyFrames, in: 2...settings.predictionBufferSize) {
-                LabeledValue("Stage 1 after", "\(settings.stage1DrowsyFrames) drowsy frames")
-            }
-            Stepper(value: $settings.stage2EscalationSeconds, in: 2...30, step: 1) {
-                LabeledValue("Stage 2 after", "\(Int(settings.stage2EscalationSeconds)) s more")
-            }
-            Stepper(value: $settings.stage3EscalationSeconds, in: 2...30, step: 1) {
-                LabeledValue("Stage 3 after", "\(Int(settings.stage3EscalationSeconds)) s more")
-            }
-            Stepper(value: $settings.recoveryFrames, in: 2...settings.predictionBufferSize) {
-                LabeledValue("Dismiss after", "\(settings.recoveryFrames) alert frames")
-            }
-            Stepper(value: $settings.faceLostWarningSeconds, in: 1...10, step: 0.5) {
-                LabeledValue("Face-lost warning", String(format: "%.1f s", settings.faceLostWarningSeconds))
-            }
-            Stepper(value: $settings.facePaddingPercent, in: 0...50, step: 5) {
-                LabeledValue("Face crop padding", "\(settings.facePaddingPercent)%")
-            }
+            .disabled(!settings.eyeClosureCheckEnabled)
         } header: {
-            SectionHeader("Detection & alert stages")
+            SectionHeader("Eye-closure check")
         } footer: {
-            Text("Stages 1 and 2 clear automatically after enough Alert / Low Vigilant frames in a row. Keep the face padding at 20% to match the training data.")
+            Text("When on, a drowsy result from the model only counts if your eyes were closed for at least this share of the last \(settings.perclosWindowSeconds) s, or have stayed closed for \(Formatting.seconds(settings.longClosureSeconds)). Eyes closed that long raise an alert on their own. Turn it off to see the model alone.")
         }
         .listRowBackground(Theme.surface)
-        .onChange(of: settings.predictionBufferSize) { size in
-            settings.stage1DrowsyFrames = min(settings.stage1DrowsyFrames, size)
-            settings.recoveryFrames = min(settings.recoveryFrames, size)
-        }
     }
 
     private var displaySection: some View {
@@ -162,22 +145,6 @@ struct SettingsView: View {
             SectionHeader("Display")
         } footer: {
             Text("iOS stops the camera while the screen is locked or another app is in front. Keep IzzyDrive on screen while driving for continuous detection.")
-        }
-        .listRowBackground(Theme.surface)
-    }
-
-    private var modelSection: some View {
-        Section {
-            LabeledValue("Model", DrowsinessModel.statusText)
-            Picker("Test output", selection: $settings.modelTestMode) {
-                ForEach(ModelTestMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
-            }
-        } header: {
-            SectionHeader("Model (developer)")
-        } footer: {
-            Text("Keep Test output off while driving so the trained model makes the predictions. “Always drowsy” walks through all three alert stages while parked.")
         }
         .listRowBackground(Theme.surface)
     }
@@ -209,6 +176,93 @@ struct SettingsView: View {
     }
 }
 
+/// Tuning knobs most drivers never need; kept off the main Settings list.
+private struct AdvancedSettingsView: View {
+    @EnvironmentObject private var settings: AppSettings
+
+    var body: some View {
+        Form {
+            Section {
+                Stepper(value: $settings.smoothingSeconds, in: 0...10, step: 0.5) {
+                    LabeledValue("Average status over", Formatting.seconds(settings.smoothingSeconds))
+                }
+                Stepper(value: $settings.stage1DrowsySeconds, in: 1...15, step: 0.5) {
+                    LabeledValue("Stage 1 after drowsy for", Formatting.seconds(settings.stage1DrowsySeconds))
+                }
+                Stepper(value: $settings.stage2EscalationSeconds, in: 2...30, step: 1) {
+                    LabeledValue("Stage 2 after", "\(Int(settings.stage2EscalationSeconds)) s more")
+                }
+                Stepper(value: $settings.stage3EscalationSeconds, in: 2...30, step: 1) {
+                    LabeledValue("Stage 3 after", "\(Int(settings.stage3EscalationSeconds)) s more")
+                }
+                Stepper(value: $settings.recoverySeconds, in: 1...15, step: 0.5) {
+                    LabeledValue("Dismiss after alert for", Formatting.seconds(settings.recoverySeconds))
+                }
+            } header: {
+                SectionHeader("Alert stages")
+            } footer: {
+                Text("The status shown is the model’s output averaged over the last few seconds. Stage 1 needs drowsy evidence for the whole period; Stages 1 and 2 clear after you look alert for the dismiss time.")
+            }
+            .listRowBackground(Theme.surface)
+
+            Section {
+                Stepper(value: $settings.perclosWindowSeconds, in: 10...120, step: 5) {
+                    LabeledValue("Measure over", "\(settings.perclosWindowSeconds) s")
+                }
+                Stepper(value: $settings.eyeClosedRatioPercent, in: 20...80, step: 5) {
+                    LabeledValue("Closed below", "\(settings.eyeClosedRatioPercent)% of normal")
+                }
+                Stepper(value: $settings.longClosureSeconds, in: 0.5...6, step: 0.5) {
+                    LabeledValue("Long eye closure", Formatting.seconds(settings.longClosureSeconds))
+                }
+            } header: {
+                SectionHeader("Eye closure")
+            } footer: {
+                Text("Your normal eye opening is learned from the first minute of each session. Eyes count as closed when they open less than this share of normal.")
+            }
+            .listRowBackground(Theme.surface)
+            .disabled(!settings.eyeClosureCheckEnabled)
+
+            Section {
+                Stepper(value: $settings.inferenceFramesPerSecond, in: 1...15) {
+                    LabeledValue("Frames analysed per second", "\(settings.inferenceFramesPerSecond)")
+                }
+                Stepper(value: $settings.predictionBufferSize, in: 5...20) {
+                    LabeledValue("Recent predictions kept", "\(settings.predictionBufferSize) frames")
+                }
+                Stepper(value: $settings.faceLostWarningSeconds, in: 1...10, step: 0.5) {
+                    LabeledValue("Face-lost warning", Formatting.seconds(settings.faceLostWarningSeconds))
+                }
+                Stepper(value: $settings.facePaddingPercent, in: 0...50, step: 5) {
+                    LabeledValue("Face crop padding", "\(settings.facePaddingPercent)%")
+                }
+            } header: {
+                SectionHeader("Detection")
+            } footer: {
+                Text("Keep the face padding at 20% to match the training data.")
+            }
+            .listRowBackground(Theme.surface)
+
+            Section {
+                LabeledValue("Model", DrowsinessModel.statusText)
+                Picker("Test output", selection: $settings.modelTestMode) {
+                    ForEach(ModelTestMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+            } header: {
+                SectionHeader("Model (developer)")
+            } footer: {
+                Text("Keep Test output off while driving so the trained model makes the predictions. “Always drowsy” walks through all three alert stages while parked when the eye-closure check is off.")
+            }
+            .listRowBackground(Theme.surface)
+        }
+        .themedForm()
+        .navigationTitle("Advanced")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 private struct SectionHeader: View {
     let text: String
 
@@ -222,6 +276,13 @@ private struct SectionHeader: View {
 }
 
 private extension View {
+    func themedForm() -> some View {
+        hiddenScrollBackground()
+            .background(Theme.background.ignoresSafeArea())
+            .foregroundColor(Theme.ink)
+            .tint(Theme.accent)
+    }
+
     /// Lets the cream background show through the Form (iOS 16+; iOS 15 uses UITableView appearance).
     @ViewBuilder
     func hiddenScrollBackground() -> some View {
