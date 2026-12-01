@@ -149,9 +149,14 @@ enum DrowsinessEvidence {
     ///   `lowVigilant`. When the eyes can't be measured (PERCLOS nil) the model label is used alone.
     static func label(model: DrowsinessClass, perclos: Float?, closedFor: TimeInterval, config: Config) -> DrowsinessClass {
         guard config.eyeCheckEnabled else { return model }
-        if config.longClosureSeconds > 0, closedFor >= config.longClosureSeconds { return .drowsy }
+        if isLongClosure(closedFor: closedFor, config: config) { return .drowsy }
         guard model == .drowsy else { return model }
         guard let perclos else { return .drowsy }
         return perclos >= config.perclosThreshold ? .drowsy : .lowVigilant
+    }
+
+    /// Eyes have stayed closed for `longClosureSeconds`: enough for Stage 1 on its own (see `AlertEngine.ingest`).
+    static func isLongClosure(closedFor: TimeInterval, config: Config) -> Bool {
+        config.eyeCheckEnabled && config.longClosureSeconds > 0 && closedFor >= config.longClosureSeconds
     }
 }

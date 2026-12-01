@@ -124,7 +124,7 @@ To retrain, replace `models/IzzyDrive.mlmodel` and rebuild; no code changes are 
   the frames had measurable eyes (sunglasses, looking away); unknown never counts as open.
 - **Combining (`DrowsinessEvidence`):** with *Confirm with eye closure* on (default), a smoothed
   `drowsy` counts only if PERCLOS ≥ 30%; otherwise it becomes `low_vigilant`. Eyes closed for 2 s
-  count as `drowsy` on their own. When PERCLOS is unknown the model is used alone. Turn the check
+  raise Stage 1 at once, without the 3 s drowsy run, and it then recovers like any Stage 1. When PERCLOS is unknown the model is used alone. Turn the check
   off in Settings to compare against the model alone.
 
 ### Speed gate (`Services/LocationService.swift`)

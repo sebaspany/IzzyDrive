@@ -25,7 +25,7 @@ struct AlertConfig: Equatable {
 /// Three-stage alert state machine. Input is one drowsiness label per analysed frame, already
 /// smoothed over time (see `PredictionSmoother`) and combined with the eye-closure check.
 ///
-/// - Stage 1: drowsy for `stage1DrowsySeconds` without interruption.
+/// - Stage 1: drowsy for `stage1DrowsySeconds` without interruption, or at once on a long eye closure.
 /// - Stage 2: Stage 1 has lasted `stage2EscalationSeconds` and at least half the buffer is still drowsy.
 /// - Stage 3: Stage 2 has lasted `stage3EscalationSeconds` and at least half the buffer is still drowsy.
 /// - Stages 1 and 2 dismiss after `recoverySeconds` of non-drowsy input.
@@ -58,8 +58,10 @@ struct AlertEngine {
 
     private var effectiveBufferSize: Int { max(1, config.bufferSize) }
 
+    /// `eyesClosedLong`: the eyes have been closed for the long-closure threshold. That closure has already
+    /// lasted its own duration, so it raises Stage 1 directly instead of starting the drowsy-run timer.
     @discardableResult
-    mutating func ingest(_ label: DrowsinessClass, at now: Date = Date()) -> AlertStage {
+    mutating func ingest(_ label: DrowsinessClass, eyesClosedLong: Bool = false, at now: Date = Date()) -> AlertStage {
         if restartClockOnNextFrame {
             restartClockOnNextFrame = false
             if stageEnteredAt != nil { stageEnteredAt = now }
@@ -78,7 +80,7 @@ struct AlertEngine {
 
         switch stage {
         case .none:
-            if drowsyDuration(at: now) >= max(0, config.stage1DrowsySeconds) {
+            if eyesClosedLong || drowsyDuration(at: now) >= max(0, config.stage1DrowsySeconds) {
                 enter(.stage1, at: now)
             }
         case .stage1, .stage2:

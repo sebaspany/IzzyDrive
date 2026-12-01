@@ -176,4 +176,37 @@ final class AlertEngineTests: XCTestCase {
         XCTAssertEqual(engine.stage, .stage1)
         XCTAssertGreaterThan(now, t0)
     }
+
+    func testLongEyeClosureRaisesStage1AtThresholdAndRecoversNormally() {
+        var engine = AlertEngine()
+        let evidence = DrowsinessEvidence.Config(eyeCheckEnabled: true, perclosThreshold: 0.3, longClosureSeconds: 2)
+        // Model says alert throughout; eyes close at t0 and reopen after 3 s.
+        func frame(at now: Date, closedFor: TimeInterval) {
+            let label = DrowsinessEvidence.label(model: .alert, perclos: 0.1, closedFor: closedFor, config: evidence)
+            let long = DrowsinessEvidence.isLongClosure(closedFor: closedFor, config: evidence)
+            engine.ingest(label, eyesClosedLong: long, at: now)
+        }
+        var now = t0
+        while now < t0 + 2 {
+            frame(at: now, closedFor: now.timeIntervalSince(t0))
+            XCTAssertEqual(engine.stage, .none, "closure shorter than the threshold")
+            now += 0.25
+        }
+        frame(at: now, closedFor: 2)
+        XCTAssertEqual(engine.stage, .stage1, "Stage 1 as soon as the closure reaches its threshold")
+        XCTAssertFalse(engine.isStage1Held, "a long closure is an ordinary Stage 1, not a missed check-in")
+        now += 0.25
+        while now < t0 + 3 {
+            frame(at: now, closedFor: now.timeIntervalSince(t0))
+            now += 0.25
+        }
+        let reopened = now
+        while now < reopened + 3 {
+            frame(at: now, closedFor: 0)
+            XCTAssertEqual(engine.stage, .stage1, "reopening the eyes doesn't drop the warning at once")
+            now += 0.25
+        }
+        frame(at: now, closedFor: 0)
+        XCTAssertEqual(engine.stage, .none, "normal recovery after recoverySeconds")
+    }
 }
