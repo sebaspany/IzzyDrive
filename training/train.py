@@ -13,6 +13,7 @@ import argparse
 import copy
 import random
 import shutil
+import re
 import sys
 from pathlib import Path
 
@@ -110,8 +111,8 @@ def subject_id(source_clip: str) -> str:
     stem_person, sep, _ = path.stem.rpartition("_")
     # "01_10.mp4" names the person in the filename; nested "01/10.mp4" names them in the folder.
     person = stem_person if sep and stem_person else path.parent.name
-    folds = [part.split("_part")[0] for part in path.parts[:-1] if part.lower().startswith("fold")]
-    fold = folds[0] if folds else ""
+    folds = [m.group(1) for part in path.parts[:-1] if (m := re.match(r"(fold(?:er)?\d+)", part, re.IGNORECASE))]
+    fold = folds[-1] if folds else ""
     return f"{fold}/{person}" if fold and fold != person else person
 
 
