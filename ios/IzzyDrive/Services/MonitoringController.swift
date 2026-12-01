@@ -9,11 +9,16 @@ final class MonitoringController: ObservableObject {
         case active
         case belowThreshold
         case waitingForSpeed
+        /// "Pause Monitoring" tapped.
+        case userPaused
     }
+
+    private static let lastSessionKey = "lastSessionDuration"
 
     @Published private(set) var isMonitoring = false
     @Published private(set) var sessionStartedAt: Date?
-    @Published private(set) var lastSessionDuration: TimeInterval = 0
+    @Published private(set) var lastSessionDuration: TimeInterval = UserDefaults.standard.double(forKey: MonitoringController.lastSessionKey)
+    @Published private(set) var isUserPaused = false
     @Published private(set) var gateState: GateState = .waitingForSpeed
     @Published private(set) var latestAnalysis: FrameAnalysis?
     @Published private(set) var recentPredictions: [DrowsinessClass] = []
@@ -33,6 +38,14 @@ final class MonitoringController: ObservableObject {
     private let wakeWord = WakeWordListener()
     private let haptics = UINotificationFeedbackGenerator()
     private var engine = AlertEngine()
+    private var smoother = PredictionSmoother()
+    private var eyes = EyeClosureTracker()
+
+    /// Model output averaged over `AppSettings.smoothingSeconds`; drives the on-screen state.
+    @Published private(set) var smoothedPrediction: DrowsinessPrediction?
+    /// Share of the PERCLOS window with closed eyes (0...1); nil when the eyes can't be measured.
+    @Published private(set) var perclos: Float?
+    @Published private(set) var eyesMeasured = false
     private var tickCancellable: AnyCancellable?
     private var cancellables = Set<AnyCancellable>()
 
@@ -79,9 +92,11 @@ final class MonitoringController: ObservableObject {
         guard !isMonitoring else { return }
         let now = Date()
         engine = AlertEngine(config: settings.alertConfig)
+        resetSignals()
         isMonitoring = true
         sessionStartedAt = now
         gateState = .waitingForSpeed
+        isUserPaused = false
         latestAnalysis = nil
         recentPredictions = []
         isFaceLost = false
@@ -118,6 +133,8 @@ final class MonitoringController: ObservableObject {
     func stop() {
         guard isMonitoring else { return }
         lastSessionDuration = sessionDuration()
+        UserDefaults.standard.set(lastSessionDuration, forKey: Self.lastSessionKey)
+        isUserPaused = false
         tickCancellable = nil
         isMonitoring = false
         updateProcessorConfig()
@@ -129,6 +146,7 @@ final class MonitoringController: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = false
 
         engine.reset()
+        resetSignals()
         alertStage = .none
         sessionStartedAt = nil
         latestAnalysis = nil
@@ -143,9 +161,19 @@ final class MonitoringController: ObservableObject {
     func acknowledgeStage3() {
         guard alertStage == .stage3 else { return }
         engine.acknowledge()
+        smoother.reset()
         recentPredictions = engine.buffer
         applyStage(.none)
         if isCheckInPending { respondToCheckIn() }
+    }
+
+    /// "Pause / Resume Monitoring": pauses inference like the speed gate. Timer, speed and a
+    /// Stage 3 alert keep running.
+    func togglePause() {
+        guard isMonitoring else { return }
+        isUserPaused.toggle()
+        evaluateSpeedGate(Date())
+        updateProcessorConfig()
     }
 
     /// "Still with me?" banner tapped.
@@ -168,6 +196,7 @@ final class MonitoringController: ObservableObject {
         // No frames (interrupted / backgrounded): keep any active alarm, but drop the stale buffer so
         // the gap doesn't count toward escalation or recovery.
         engine.suspendFrames()
+        resetSignals()
         recentPredictions = []
         latestAnalysis = nil
         processor.resetTracking()
@@ -182,10 +211,32 @@ final class MonitoringController: ObservableObject {
             lastFaceSeenAt = analysis.timestamp
             if isFaceLost { isFaceLost = false }
         }
+        let now = analysis.timestamp
+        smoother.window = settings.smoothingSeconds
+        eyes.config = settings.eyeClosureConfig
+        let smoothed = smoother.add(analysis.prediction, at: now)
+        eyes.add(analysis.eyeOpenness, at: now)
+        smoothedPrediction = smoothed
+        perclos = eyes.perclos
+        eyesMeasured = analysis.eyeOpenness != nil
+        let label = DrowsinessEvidence.label(
+            model: smoothed.label,
+            perclos: eyes.perclos,
+            closedFor: eyes.closedDuration(at: now),
+            config: settings.evidenceConfig
+        )
         let previous = engine.stage
-        let stage = engine.ingest(analysis.prediction.label, at: analysis.timestamp)
+        let stage = engine.ingest(label, at: now)
         recentPredictions = engine.buffer
         if stage != previous { applyStage(stage) }
+    }
+
+    private func resetSignals() {
+        smoother.reset()
+        eyes.reset()
+        smoothedPrediction = nil
+        perclos = nil
+        eyesMeasured = false
     }
 
     // MARK: - Periodic evaluation
@@ -203,7 +254,9 @@ final class MonitoringController: ObservableObject {
 
     private func evaluateSpeedGate(_ now: Date) {
         let newState: GateState
-        if !settings.speedGateEnabled {
+        if isUserPaused {
+            newState = .userPaused
+        } else if !settings.speedGateEnabled {
             newState = .active
         } else if let speed = location.speedMetersPerSecond {
             newState = speed * Formatting.metersPerSecondToMph >= settings.speedThresholdMph ? .active : .belowThreshold
@@ -227,6 +280,7 @@ final class MonitoringController: ObservableObject {
                 checkInActiveSince = nil
             }
             engine.pauseInference()
+            resetSignals()
             recentPredictions = []
             latestAnalysis = nil
             isFaceLost = false
@@ -263,6 +317,11 @@ final class MonitoringController: ObservableObject {
     }
 
     private func updateCheckIn(_ now: Date) {
+        if isCheckInPending, !settings.checkInsEnabled {
+            // Check-ins turned off while one was pending: cancel it (and any Stage 1 it raised).
+            respondToCheckIn()
+            return
+        }
         if isCheckInPending {
             if !checkInEscalated, let since = checkInActiveSince,
                checkInElapsed + now.timeIntervalSince(since) >= TimeInterval(settings.checkInResponseSeconds) {

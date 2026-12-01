@@ -24,8 +24,44 @@ jobs:
           set -o pipefail
           DEVICE_ID=$(xcrun simctl list devices available -j \
             | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          echo "DEVICE_ID=$DEVICE_ID" >> "$GITHUB_ENV"
           xcodebuild test \
             -project ios/IzzyDrive.xcodeproj \
             -scheme IzzyDrive \
             -destination "id=$DEVICE_ID" \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Screenshot main and monitoring screens
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ios/IzzyDrive.xcodeproj \
+            -scheme IzzyDrive \
+            -destination "id=$DEVICE_ID" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO > build.log || { tail -50 build.log; exit 1; }
+          grep -q "Compiling .*IzzyDrive.mlmodel" build.log && echo "Core ML model compiled" || echo "::warning::models/IzzyDrive.mlmodel was not compiled"
+          xcrun simctl boot "$DEVICE_ID" || true
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          APP=build/Build/Products/Debug-iphonesimulator/IzzyDrive.app
+          xcrun simctl install "$DEVICE_ID" "$APP"
+          xcrun simctl privacy "$DEVICE_ID" grant location com.sebaspany.IzzyDrive || true
+          xcrun simctl launch "$DEVICE_ID" com.sebaspany.IzzyDrive
+          sleep 8
+          mkdir -p screenshots
+          xcrun simctl io "$DEVICE_ID" screenshot screenshots/main.png
+          xcrun simctl terminate "$DEVICE_ID" com.sebaspany.IzzyDrive || true
+          xcrun simctl privacy "$DEVICE_ID" grant camera com.sebaspany.IzzyDrive || true
+          xcrun simctl launch "$DEVICE_ID" com.sebaspany.IzzyDrive \
+            -UITestAutoStartMonitoring YES \
+            -speedGateEnabled "<false/>" \
+            -wakeWordEnabled "<false/>"
+          sleep 10
+          xcrun simctl io "$DEVICE_ID" screenshot screenshots/monitoring.png
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots/
+          if-no-files-found: ignore

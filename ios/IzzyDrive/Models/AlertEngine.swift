@@ -10,24 +10,25 @@ enum AlertStage: Int, Comparable {
 }
 
 struct AlertConfig: Equatable {
-    /// Number of recent predictions kept in the rolling buffer.
-    var bufferSize = 8
-    /// Consecutive `drowsy` predictions that trigger Stage 1.
-    var stage1DrowsyFrames = 5
+    /// Number of recent (smoothed) predictions kept in the rolling buffer.
+    var bufferSize = 10
+    /// Seconds of continuous drowsy evidence that trigger Stage 1.
+    var stage1DrowsySeconds: TimeInterval = 3
     /// Seconds in Stage 1 with a drowsy-dominated buffer before escalating to Stage 2.
     var stage2EscalationSeconds: TimeInterval = 6
     /// Seconds in Stage 2 with a drowsy-dominated buffer before escalating to Stage 3.
     var stage3EscalationSeconds: TimeInterval = 8
-    /// Consecutive `alert` / `low_vigilant` predictions that dismiss Stage 1 or 2.
-    var recoveryFrames = 6
+    /// Seconds of continuous non-drowsy evidence that dismiss Stage 1 or 2.
+    var recoverySeconds: TimeInterval = 3
 }
 
-/// Three-stage alert state machine driven by a rolling buffer of predictions.
+/// Three-stage alert state machine. Input is one drowsiness label per analysed frame, already
+/// smoothed over time (see `PredictionSmoother`) and combined with the eye-closure check.
 ///
-/// - Stage 1: `stage1DrowsyFrames` consecutive drowsy predictions.
+/// - Stage 1: drowsy for `stage1DrowsySeconds` without interruption.
 /// - Stage 2: Stage 1 has lasted `stage2EscalationSeconds` and at least half the buffer is still drowsy.
 /// - Stage 3: Stage 2 has lasted `stage3EscalationSeconds` and at least half the buffer is still drowsy.
-/// - Stages 1 and 2 dismiss after `recoveryFrames` consecutive non-drowsy predictions.
+/// - Stages 1 and 2 dismiss after `recoverySeconds` of non-drowsy input.
 /// - Stage 3 never auto-dismisses; only `acknowledge()` clears it.
 struct AlertEngine {
     var config: AlertConfig
@@ -35,24 +36,27 @@ struct AlertEngine {
     private(set) var buffer: [DrowsinessClass] = []
     private(set) var stageEnteredAt: Date?
     /// A missed check-in (`forceStage1`) is unanswered: until `releaseHeldStage1()`, Stage 1 is the
-    /// floor. Recovery frames and `pauseInference()` fall back to Stage 1 instead of clearing.
+    /// floor. Recovery and `pauseInference()` fall back to Stage 1 instead of clearing.
     private(set) var isStage1Held = false
-    /// Frames stopped; the escalation clock restarts when they resume so the gap doesn't count.
+    /// Start of the current uninterrupted run of drowsy / non-drowsy input.
+    private(set) var drowsyRunStart: Date?
+    private(set) var recoveredRunStart: Date?
+    /// Frames stopped; clocks restart when they resume so the gap doesn't count.
     private var restartClockOnNextFrame = false
 
     init(config: AlertConfig = AlertConfig()) {
         self.config = config
     }
 
-    var trailingDrowsyCount: Int { buffer.reversed().prefix { $0 == .drowsy }.count }
-    var trailingRecoveredCount: Int { buffer.reversed().prefix { $0 != .drowsy }.count }
     var isDrowsyDominant: Bool {
         !buffer.isEmpty && buffer.filter { $0 == .drowsy }.count * 2 >= buffer.count
     }
 
+    func drowsyDuration(at now: Date) -> TimeInterval {
+        drowsyRunStart.map { now.timeIntervalSince($0) } ?? -1
+    }
+
     private var effectiveBufferSize: Int { max(1, config.bufferSize) }
-    private var stage1Threshold: Int { min(max(1, config.stage1DrowsyFrames), effectiveBufferSize) }
-    private var recoveryThreshold: Int { min(max(1, config.recoveryFrames), effectiveBufferSize) }
 
     @discardableResult
     mutating func ingest(_ label: DrowsinessClass, at now: Date = Date()) -> AlertStage {
@@ -64,14 +68,22 @@ struct AlertEngine {
         if buffer.count > effectiveBufferSize {
             buffer.removeFirst(buffer.count - effectiveBufferSize)
         }
+        if label == .drowsy {
+            recoveredRunStart = nil
+            if drowsyRunStart == nil { drowsyRunStart = now }
+        } else {
+            drowsyRunStart = nil
+            if recoveredRunStart == nil { recoveredRunStart = now }
+        }
 
         switch stage {
         case .none:
-            if trailingDrowsyCount >= stage1Threshold {
+            if drowsyDuration(at: now) >= max(0, config.stage1DrowsySeconds) {
                 enter(.stage1, at: now)
             }
         case .stage1, .stage2:
-            if trailingRecoveredCount >= recoveryThreshold {
+            if let recovered = recoveredRunStart,
+               now.timeIntervalSince(recovered) >= max(0, config.recoverySeconds) {
                 if !isStage1Held {
                     clear()
                 } else if stage == .stage2 {
@@ -93,7 +105,7 @@ struct AlertEngine {
     @discardableResult
     mutating func forceStage1(at now: Date = Date()) -> AlertStage {
         if stage == .none {
-            buffer.removeAll()
+            clearRuns()
             enter(.stage1, at: now)
         }
         if stage != .stage3 { isStage1Held = true }
@@ -101,13 +113,13 @@ struct AlertEngine {
     }
 
     /// The driver answered the check-in: drop the Stage 1 floor. A held Stage 1 clears unless the
-    /// buffer still has a Stage 1 drowsy streak; then it stays as a normal Stage 1 with a fresh clock.
-    /// Higher stages are untouched.
+    /// input is still in a Stage 1-length drowsy run; then it stays as a normal Stage 1 with a fresh
+    /// clock. Higher stages are untouched.
     mutating func releaseHeldStage1(at now: Date = Date()) {
         let wasHeld = isStage1Held
         isStage1Held = false
         guard stage == .stage1, wasHeld else { return }
-        if trailingDrowsyCount >= stage1Threshold {
+        if drowsyDuration(at: now) >= max(0, config.stage1DrowsySeconds) {
             stageEnteredAt = now
         } else {
             clear()
@@ -117,13 +129,13 @@ struct AlertEngine {
     /// Explicit acknowledgement (tap or wake word). Clears every stage, including Stage 3.
     mutating func acknowledge() {
         clear()
-        buffer.removeAll()
+        clearRuns()
     }
 
     /// Inference paused (speed gate): forget the buffer and drop Stages 1-2. Stage 3 stays until acknowledged.
     /// An unanswered check-in keeps Stage 1; its escalation clock restarts on the next frame.
     mutating func pauseInference() {
-        buffer.removeAll()
+        clearRuns()
         guard stage != .stage3 else { return }
         if isStage1Held {
             stage = .stage1
@@ -136,13 +148,19 @@ struct AlertEngine {
     /// Frames stopped (camera interrupted, app backgrounded): forget the buffer but keep the current
     /// stage and its alarm. The escalation clock restarts on the next frame.
     mutating func suspendFrames() {
-        buffer.removeAll()
+        clearRuns()
         restartClockOnNextFrame = true
     }
 
     mutating func reset() {
         clear()
+        clearRuns()
+    }
+
+    private mutating func clearRuns() {
         buffer.removeAll()
+        drowsyRunStart = nil
+        recoveredRunStart = nil
     }
 
     private mutating func enter(_ newStage: AlertStage, at now: Date) {

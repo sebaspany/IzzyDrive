@@ -13,6 +13,7 @@ import argparse
 import copy
 import random
 import shutil
+import re
 import sys
 from pathlib import Path
 
@@ -21,7 +22,7 @@ import pandas as pd
 import torch
 from PIL import Image
 from sklearn.metrics import classification_report, confusion_matrix
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import GroupShuffleSplit
 from sklearn.utils.class_weight import compute_class_weight
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
@@ -73,7 +74,9 @@ def set_seed(seed: int) -> None:
 def build_transforms(image_size: int) -> tuple[transforms.Compose, transforms.Compose]:
     normalize = transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD)
     train_tf = transforms.Compose([
-        transforms.Resize((image_size, image_size)),
+        # Random 85-100% crops with slight aspect/shift changes, so the model tolerates the small
+        # differences between data-prep's MediaPipe face box and the app's (calibrated) Vision box.
+        transforms.RandomResizedCrop((image_size, image_size), scale=(0.85, 1.0), ratio=(0.9, 1.1)),
         transforms.RandomHorizontalFlip(),
         transforms.ColorJitter(brightness=0.3, contrast=0.3, saturation=0.2, hue=0.02),
         transforms.ToTensor(),
@@ -95,6 +98,22 @@ def build_model(num_classes: int, pretrained: bool = True) -> nn.Module:
     in_features = model.classifier[0].in_features
     model.classifier = nn.Linear(in_features, num_classes)
     return model
+
+
+def subject_id(source_clip: str) -> str:
+    """Participant key for a clip: "Folder1_part1/01_0.mp4" and "Fold1_part2/01/10.mp4" -> "Folder1/01" / "Fold1/01".
+
+    UTA-RLDD records the alert / low_vigilant / drowsy videos of each participant separately; all of
+    them must land on the same side of the train/val split, or validation measures how well the
+    model recognises people and rooms rather than drowsiness.
+    """
+    path = Path(source_clip)
+    stem_person, sep, _ = path.stem.rpartition("_")
+    # "01_10.mp4" names the person in the filename; nested "01/10.mp4" names them in the folder.
+    person = stem_person if sep and stem_person else path.parent.name
+    folds = [m.group(1) for part in path.parts[:-1] if (m := re.match(r"(fold(?:er)?\d+)", part, re.IGNORECASE))]
+    fold = folds[-1] if folds else ""
+    return f"{fold}/{person}" if fold and fold != person else person
 
 
 def load_labels(labels_path: Path, data_dir: Path) -> pd.DataFrame:
@@ -248,10 +267,17 @@ def main(argv: list[str] | None = None) -> int:
     if len(present) < len(CLASSES):
         print(f"WARNING: no frames for classes: {sorted(set(CLASSES) - set(present))}")
 
-    train_df, val_df = train_test_split(
-        df, test_size=args.val_size, stratify=df["class"], random_state=args.seed
-    )
-    print(f"Train: {len(train_df)} frames, Val: {len(val_df)} frames")
+    groups = df["source_clip"].map(subject_id)
+    if groups.nunique() < 2:
+        print("ERROR: need at least two participants to split train/val by person.", file=sys.stderr)
+        return 1
+    splitter = GroupShuffleSplit(n_splits=1, test_size=args.val_size, random_state=args.seed)
+    train_idx, val_idx = next(splitter.split(df, groups=groups))
+    train_df, val_df = df.iloc[train_idx].reset_index(drop=True), df.iloc[val_idx].reset_index(drop=True)
+    print(f"Train: {len(train_df)} frames from {groups.iloc[train_idx].nunique()} participants, "
+          f"Val: {len(val_df)} frames from {groups.iloc[val_idx].nunique()} participants (no overlap)")
+    val_counts = val_df["class"].value_counts()
+    print("Val frames per class: " + ", ".join(f"{c}={val_counts.get(c, 0)}" for c in CLASSES))
 
     train_tf, eval_tf = build_transforms(args.image_size)
     device = resolve_device(args.device)

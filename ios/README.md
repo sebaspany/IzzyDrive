@@ -4,8 +4,8 @@ SwiftUI app that watches the driver through the front camera and raises escalati
 the model sees drowsiness. Everything runs on the device: no backend, no ARKit, no data leaves
 the phone.
 
-Until training finishes, predictions come from the placeholder `runDrowsinessModel(image:)` in
-`IzzyDrive/ML/DrowsinessModel.swift`. It is the only code that has to change for the real model.
+Predictions come from the trained `models/IzzyDrive.mlmodel`, run with Core ML + Vision by
+`runDrowsinessModel(image:)` in `IzzyDrive/ML/DrowsinessModel.swift`.
 
 ## Requirements
 
@@ -43,8 +43,9 @@ On a device, iOS asks for camera and location access when monitoring starts, and
 and speech recognition access when the wake word is enabled. If a permission was denied, enable it
 in *Settings → IzzyDrive*.
 
-To walk through all three alert stages without a model, open Settings → *Model (developer)* and set
-*Placeholder output* to **Always drowsy** (and turn the speed gate off when parked).
+To walk through all three alert stages while parked, open Settings → *Model (developer)*, set
+*Test output* to **Always drowsy** and turn the speed gate off. Set it back to **Off** to use the
+trained model.
 
 ## Installing on an iPhone without a Mac (TestFlight)
 
@@ -77,23 +78,20 @@ To upload a build, run the **TestFlight** workflow from the Actions tab, or push
 minutes), add yourself under App Store Connect → TestFlight → Internal Testing, then install the
 build from the TestFlight app on the iPhone. Internal testing doesn't need App Review.
 
-## Dropping in the Core ML model
+## The Core ML model
 
-1. Train and export with `python training/train.py`.
-2. Put the model at **`models/IzzyDrive.mlmodel`** in the repo root (next to `ios/`).
-   `training/train.py` writes this neural-network model directly. `models/` is git-ignored.
-3. Build. The *Compile Core ML model* build phase runs `xcrun coremlcompiler compile` on
-   `models/IzzyDrive.mlmodel` and copies
-   `IzzyDrive.mlmodelc` into the app bundle. Settings → *Model* then shows “IzzyDrive.mlmodelc bundled”.
-   Don't also drag the model into the Xcode project.
-4. Replace the body of `runDrowsinessModel(image:)` with the Core ML + Vision code given in the
-   comment block above it in `IzzyDrive/ML/DrowsinessModel.swift`. It loads the bundled model with
-   `MLModel(contentsOf:)`, wraps it in `VNCoreMLModel`, runs a `VNCoreMLRequest` with
-   `imageCropAndScaleOption = .scaleFill` on the face crop, and maps the top
-   `VNClassificationObservation` (`alert` / `low_vigilant` / `drowsy`) to `DrowsinessPrediction`.
+1. Train and export with `python training/train.py`. It writes **`models/IzzyDrive.mlmodel`**
+   (neural-network classifier: input `image` 224×224 RGB, labels `alert` / `low_vigilant` / `drowsy`).
+2. Build. The *Compile Core ML model* build phase runs `xcrun coremlcompiler compile` on
+   `models/IzzyDrive.mlmodel` and copies `IzzyDrive.mlmodelc` into the app bundle. Settings →
+   *Model (developer)* shows “IzzyDrive.mlmodel (on-device)” when it is bundled. Don't also drag the
+   model into the Xcode project.
+3. `runDrowsinessModel(image:)` loads it once with `MLModel(contentsOf:)`, wraps it in
+   `VNCoreMLModel`, runs a `VNCoreMLRequest` with `imageCropAndScaleOption = .scaleFill` on the face
+   crop, and maps the top `VNClassificationObservation` to `DrowsinessPrediction`. Without a bundled
+   model it falls back to random predictions so the rest of the app still runs.
 
-Nothing else changes: the model input is the same 224×224 RGB face crop (20% padding) that
-`data-prep/` produces, and the labels match `DrowsinessClass`.
+To retrain, replace `models/IzzyDrive.mlmodel` and rebuild; no code changes are needed.
 
 ## How it works
 
@@ -103,15 +101,31 @@ Nothing else changes: the model input is the same 224×224 RGB face crop (20% pa
 2. Buffers are rotated to portrait and **not mirrored**, so Vision can use orientation `.up` and the
    crop is the real (camera-view) face. Only the on-screen preview layer is mirrored (selfie view);
    `FaceBoxOverlay` mirrors the boxes to line up with it.
-3. Frames are throttled to *Frames analysed per second* (default 5).
+3. Frames are throttled to *Frames analysed per second* (default 4).
 4. `VNDetectFaceRectanglesRequest` finds faces. With several faces, `FaceSelection` keeps the face it
    tracked last (overlap ≥ 0.3), else picks the largest, most centred one. The tracked face gets a
    solid box and a “Tracking” tag; others are dashed.
-5. The tracked face is padded by 20% on each side and cropped. With no face (sunglasses, looking
+5. The Vision box is first adjusted to match the MediaPipe box used in `data-prep` (4.4% smaller,
+   centre 1.6% of its height lower; median of 2,562 LFW photos measured with both detectors). It is
+   then padded by 20% on each side and cropped. With no face (sunglasses, looking
    down, dark cabin), the full frame is used. After 2.5 s without a face, a soft “Face not detected”
    warning appears.
-6. The crop goes to `runDrowsinessModel(image:)` on the video queue; the result is shown as the
-   state + confidence bar and added to the rolling buffer.
+6. `VNDetectFaceLandmarksRequest` measures eye openness (height / width of each eye outline) on the
+   tracked face. Nothing is measured without a face, or when Vision finds no eye landmarks.
+7. The crop goes to `runDrowsinessModel(image:)`, which returns all three class probabilities.
+
+### Smoothing and eye closure (`Models/SignalFilters.swift`)
+
+- **Smoothing:** `PredictionSmoother` averages the probabilities over the last 3 s (Settings →
+  Advanced). The status card and the alert engine use this average, not the latest frame.
+- **Eye closure (PERCLOS):** `EyeClosureTracker` learns the driver's normal eye opening (90th
+  percentile over the last 60 s) and marks the eyes closed below 50% of it. PERCLOS is the share of
+  the last 30 s with closed eyes. It is unknown until there is a baseline, or when fewer than half of
+  the frames had measurable eyes (sunglasses, looking away); unknown never counts as open.
+- **Combining (`DrowsinessEvidence`):** with *Confirm with eye closure* on (default), a smoothed
+  `drowsy` counts only if PERCLOS ≥ 30%; otherwise it becomes `low_vigilant`. Eyes closed for 2 s
+  count as `drowsy` on their own. When PERCLOS is unknown the model is used alone. Turn the check
+  off in Settings to compare against the model alone.
 
 ### Speed gate (`Services/LocationService.swift`)
 
@@ -123,15 +137,15 @@ Settings for testing.
 
 ### Three-stage alerts (`Models/AlertEngine.swift`)
 
-The engine keeps the last 8 predictions (5–10, configurable).
+The engine keeps the last 10 combined labels (configurable) and times uninterrupted runs.
 
 | Stage | Trigger (defaults) | What happens | Dismissal |
 | --- | --- | --- | --- |
-| 1 | 5 consecutive `drowsy` predictions | Pulsing amber border + short chime + haptic | Automatic after 6 consecutive non-drowsy predictions |
+| 1 | `drowsy` without interruption for 3 s | Pulsing amber border + short chime + haptic | Automatic after 3 s without `drowsy` |
 | 2 | Still in Stage 1 after 6 s with at least half the buffer `drowsy` | Full-screen red flash + louder repeating tone | Automatic, same rule |
 | 3 | Still in Stage 2 after 8 s with at least half the buffer `drowsy` | Solid red screen + urgent repeating alarm | **Only** by tapping the screen or saying “I’m awake” |
 
-All thresholds are in Settings → *Detection & alert stages*. Tones are synthesised with
+The main Settings list has the speed gate, alerts, check-ins and the eye-closure check; every timing and threshold is under Settings → *Advanced*. Tones are synthesised with
 `AVAudioEngine`, so there are no audio assets.
 
 ### Check-ins, battery, background
@@ -139,7 +153,8 @@ All thresholds are in Settings → *Detection & alert stages*. Tones are synthes
 - **Check-in:** every 20 min (0 = off) a “Still with me?” banner appears, optionally with a soft
   chime. Without a tap within 30 s of driving it escalates to Stage 1, which stays until the banner
   is tapped. Check-ins wait while the speed gate is paused.
-- **Battery:** the main and monitoring screens show the level and warn at ≤ 20%.
+- **Battery:** hidden normally; at ≤ 20% a centred battery badge appears on the main and
+  monitoring screens.
 - **Session timer:** always visible while monitoring; the main screen shows the last session.
 - **Background:** the app uses the `audio` and `location` background modes and an active
   `playAndRecord` audio session, so speed tracking, check-ins and alert sounds keep running when the
@@ -169,7 +184,7 @@ ios/
 ├── IzzyDrive.xcodeproj
 ├── IzzyDrive/
 │   ├── App/         IzzyDriveApp, RootView (launch → main)
-│   ├── ML/          DrowsinessModel.swift  ← placeholder runDrowsinessModel(image:)
+│   ├── ML/          DrowsinessModel.swift  ← runDrowsinessModel(image:) (Core ML + Vision)
 │   ├── Models/      AlertEngine, FaceSelection, AppSettings, DrowsinessClass
 │   ├── Services/    Camera, FrameProcessor, Location, Battery, Audio, AlertSoundPlayer,
 │   │                WakeWordListener, MonitoringController

@@ -6,12 +6,17 @@ struct LaunchView: View {
     var body: some View {
         ZStack {
             Theme.background.ignoresSafeArea()
-            VStack(spacing: 32) {
+            VStack {
+                Spacer()
+                FooterScene()
+            }
+            .ignoresSafeArea(edges: .bottom)
+            VStack(spacing: 28) {
                 ZStack {
                     ForEach(0..<3) { ring in
                         Circle()
-                            .stroke(Theme.accent.opacity(0.5), lineWidth: 2)
-                            .frame(width: 120, height: 120)
+                            .stroke(Theme.accent.opacity(0.55), lineWidth: 2)
+                            .frame(width: 130, height: 130)
                             .scaleEffect(animate ? 1 + CGFloat(ring + 1) * 0.35 : 1)
                             .opacity(animate ? 0 : 0.8)
                             .animation(
@@ -23,20 +28,23 @@ struct LaunchView: View {
                     }
                     Circle()
                         .fill(Theme.surface)
-                        .frame(width: 120, height: 120)
-                    Image(systemName: "eye.fill")
-                        .font(.system(size: 46, weight: .semibold))
-                        .foregroundColor(Theme.accent)
+                        .overlay(Circle().strokeBorder(Theme.mintBorder, lineWidth: 2))
+                        .frame(width: 130, height: 130)
+                    AppLogo(size: 40)
                 }
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     Text("IzzyDrive")
-                        .font(.system(size: 40, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                    Text("Stay alert. Arrive safe.")
-                        .font(.subheadline)
-                        .foregroundColor(Theme.secondaryText)
+                        .font(.system(size: 42, weight: .bold, design: .rounded))
+                        .foregroundColor(Theme.ink)
+                    Text("Safe driving companion")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(Theme.ink)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Theme.mint))
                 }
             }
+            .padding(.bottom, 80)
         }
         .onAppear { animate = true }
     }

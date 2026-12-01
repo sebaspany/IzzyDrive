@@ -29,15 +29,21 @@ final class AppSettings: ObservableObject {
         static let checkInResponseSeconds = 30
         static let keepScreenAwake = true
         static let showFaceBoxes = true
-        static let inferenceFramesPerSecond = 5
-        static let predictionBufferSize = 8
-        static let stage1DrowsyFrames = 5
+        static let inferenceFramesPerSecond = 4
+        static let predictionBufferSize = 10
+        static let smoothingSeconds = 3.0
+        static let stage1DrowsySeconds = 3.0
         static let stage2EscalationSeconds = 6.0
         static let stage3EscalationSeconds = 8.0
-        static let recoveryFrames = 6
+        static let recoverySeconds = 3.0
+        static let eyeClosureCheckEnabled = true
+        static let perclosThresholdPercent = 30
+        static let perclosWindowSeconds = 30
+        static let eyeClosedRatioPercent = 50
+        static let longClosureSeconds = 2.0
         static let faceLostWarningSeconds = 2.5
         static let facePaddingPercent = 20
-        static let placeholderSimulation = PlaceholderSimulation.random
+        static let modelTestMode = ModelTestMode.off
     }
 
     private enum Key {
@@ -55,13 +61,19 @@ final class AppSettings: ObservableObject {
         static let showFaceBoxes = "showFaceBoxes"
         static let inferenceFramesPerSecond = "inferenceFramesPerSecond"
         static let predictionBufferSize = "predictionBufferSize"
-        static let stage1DrowsyFrames = "stage1DrowsyFrames"
+        static let smoothingSeconds = "smoothingSeconds"
+        static let stage1DrowsySeconds = "stage1DrowsySeconds"
         static let stage2EscalationSeconds = "stage2EscalationSeconds"
         static let stage3EscalationSeconds = "stage3EscalationSeconds"
-        static let recoveryFrames = "recoveryFrames"
+        static let recoverySeconds = "recoverySeconds"
+        static let eyeClosureCheckEnabled = "eyeClosureCheckEnabled"
+        static let perclosThresholdPercent = "perclosThresholdPercent"
+        static let perclosWindowSeconds = "perclosWindowSeconds"
+        static let eyeClosedRatioPercent = "eyeClosedRatioPercent"
+        static let longClosureSeconds = "longClosureSeconds"
         static let faceLostWarningSeconds = "faceLostWarningSeconds"
         static let facePaddingPercent = "facePaddingPercent"
-        static let placeholderSimulation = "placeholderSimulation"
+        static let modelTestMode = "modelTestMode"
     }
 
     private let defaults: UserDefaults
@@ -91,18 +103,26 @@ final class AppSettings: ObservableObject {
     // Detection pipeline
     @Published var inferenceFramesPerSecond: Int { didSet { defaults.set(inferenceFramesPerSecond, forKey: Key.inferenceFramesPerSecond) } }
     @Published var predictionBufferSize: Int { didSet { defaults.set(predictionBufferSize, forKey: Key.predictionBufferSize) } }
-    @Published var stage1DrowsyFrames: Int { didSet { defaults.set(stage1DrowsyFrames, forKey: Key.stage1DrowsyFrames) } }
+    @Published var smoothingSeconds: Double { didSet { defaults.set(smoothingSeconds, forKey: Key.smoothingSeconds) } }
+    @Published var stage1DrowsySeconds: Double { didSet { defaults.set(stage1DrowsySeconds, forKey: Key.stage1DrowsySeconds) } }
     @Published var stage2EscalationSeconds: Double { didSet { defaults.set(stage2EscalationSeconds, forKey: Key.stage2EscalationSeconds) } }
     @Published var stage3EscalationSeconds: Double { didSet { defaults.set(stage3EscalationSeconds, forKey: Key.stage3EscalationSeconds) } }
-    @Published var recoveryFrames: Int { didSet { defaults.set(recoveryFrames, forKey: Key.recoveryFrames) } }
+    @Published var recoverySeconds: Double { didSet { defaults.set(recoverySeconds, forKey: Key.recoverySeconds) } }
+
+    // Eye-closure check (PERCLOS)
+    @Published var eyeClosureCheckEnabled: Bool { didSet { defaults.set(eyeClosureCheckEnabled, forKey: Key.eyeClosureCheckEnabled) } }
+    @Published var perclosThresholdPercent: Int { didSet { defaults.set(perclosThresholdPercent, forKey: Key.perclosThresholdPercent) } }
+    @Published var perclosWindowSeconds: Int { didSet { defaults.set(perclosWindowSeconds, forKey: Key.perclosWindowSeconds) } }
+    @Published var eyeClosedRatioPercent: Int { didSet { defaults.set(eyeClosedRatioPercent, forKey: Key.eyeClosedRatioPercent) } }
+    @Published var longClosureSeconds: Double { didSet { defaults.set(longClosureSeconds, forKey: Key.longClosureSeconds) } }
     @Published var faceLostWarningSeconds: Double { didSet { defaults.set(faceLostWarningSeconds, forKey: Key.faceLostWarningSeconds) } }
     @Published var facePaddingPercent: Int { didSet { defaults.set(facePaddingPercent, forKey: Key.facePaddingPercent) } }
 
     // Developer
-    @Published var placeholderSimulation: PlaceholderSimulation {
+    @Published var modelTestMode: ModelTestMode {
         didSet {
-            defaults.set(placeholderSimulation.rawValue, forKey: Key.placeholderSimulation)
-            PlaceholderModel.simulation.value = placeholderSimulation
+            defaults.set(modelTestMode.rawValue, forKey: Key.modelTestMode)
+            DrowsinessModel.testMode.value = modelTestMode
         }
     }
 
@@ -123,25 +143,42 @@ final class AppSettings: ObservableObject {
         showFaceBoxes = d.object(forKey: Key.showFaceBoxes) as? Bool ?? Defaults.showFaceBoxes
         inferenceFramesPerSecond = d.object(forKey: Key.inferenceFramesPerSecond) as? Int ?? Defaults.inferenceFramesPerSecond
         predictionBufferSize = d.object(forKey: Key.predictionBufferSize) as? Int ?? Defaults.predictionBufferSize
-        stage1DrowsyFrames = d.object(forKey: Key.stage1DrowsyFrames) as? Int ?? Defaults.stage1DrowsyFrames
+        smoothingSeconds = d.object(forKey: Key.smoothingSeconds) as? Double ?? Defaults.smoothingSeconds
+        stage1DrowsySeconds = d.object(forKey: Key.stage1DrowsySeconds) as? Double ?? Defaults.stage1DrowsySeconds
         stage2EscalationSeconds = d.object(forKey: Key.stage2EscalationSeconds) as? Double ?? Defaults.stage2EscalationSeconds
         stage3EscalationSeconds = d.object(forKey: Key.stage3EscalationSeconds) as? Double ?? Defaults.stage3EscalationSeconds
-        recoveryFrames = d.object(forKey: Key.recoveryFrames) as? Int ?? Defaults.recoveryFrames
+        recoverySeconds = d.object(forKey: Key.recoverySeconds) as? Double ?? Defaults.recoverySeconds
+        eyeClosureCheckEnabled = d.object(forKey: Key.eyeClosureCheckEnabled) as? Bool ?? Defaults.eyeClosureCheckEnabled
+        perclosThresholdPercent = d.object(forKey: Key.perclosThresholdPercent) as? Int ?? Defaults.perclosThresholdPercent
+        perclosWindowSeconds = d.object(forKey: Key.perclosWindowSeconds) as? Int ?? Defaults.perclosWindowSeconds
+        eyeClosedRatioPercent = d.object(forKey: Key.eyeClosedRatioPercent) as? Int ?? Defaults.eyeClosedRatioPercent
+        longClosureSeconds = d.object(forKey: Key.longClosureSeconds) as? Double ?? Defaults.longClosureSeconds
         faceLostWarningSeconds = d.object(forKey: Key.faceLostWarningSeconds) as? Double ?? Defaults.faceLostWarningSeconds
         facePaddingPercent = d.object(forKey: Key.facePaddingPercent) as? Int ?? Defaults.facePaddingPercent
-        placeholderSimulation = (d.string(forKey: Key.placeholderSimulation)).flatMap(PlaceholderSimulation.init(rawValue:))
-            ?? Defaults.placeholderSimulation
-        PlaceholderModel.simulation.value = placeholderSimulation
+        modelTestMode = (d.string(forKey: Key.modelTestMode)).flatMap(ModelTestMode.init(rawValue:))
+            ?? Defaults.modelTestMode
+        DrowsinessModel.testMode.value = modelTestMode
     }
 
     var alertConfig: AlertConfig {
         AlertConfig(
             bufferSize: predictionBufferSize,
-            stage1DrowsyFrames: stage1DrowsyFrames,
+            stage1DrowsySeconds: stage1DrowsySeconds,
             stage2EscalationSeconds: stage2EscalationSeconds,
             stage3EscalationSeconds: stage3EscalationSeconds,
-            recoveryFrames: recoveryFrames
+            recoverySeconds: recoverySeconds
         )
+    }
+
+    var eyeClosureConfig: EyeClosureConfig {
+        EyeClosureConfig(windowSeconds: TimeInterval(perclosWindowSeconds),
+                         closedRatio: Float(eyeClosedRatioPercent) / 100)
+    }
+
+    var evidenceConfig: DrowsinessEvidence.Config {
+        DrowsinessEvidence.Config(eyeCheckEnabled: eyeClosureCheckEnabled,
+                                  perclosThreshold: Float(perclosThresholdPercent) / 100,
+                                  longClosureSeconds: longClosureSeconds)
     }
 
     var facePadding: Double { Double(facePaddingPercent) / 100 }
@@ -162,12 +199,18 @@ final class AppSettings: ObservableObject {
         showFaceBoxes = Defaults.showFaceBoxes
         inferenceFramesPerSecond = Defaults.inferenceFramesPerSecond
         predictionBufferSize = Defaults.predictionBufferSize
-        stage1DrowsyFrames = Defaults.stage1DrowsyFrames
+        smoothingSeconds = Defaults.smoothingSeconds
+        stage1DrowsySeconds = Defaults.stage1DrowsySeconds
         stage2EscalationSeconds = Defaults.stage2EscalationSeconds
         stage3EscalationSeconds = Defaults.stage3EscalationSeconds
-        recoveryFrames = Defaults.recoveryFrames
+        recoverySeconds = Defaults.recoverySeconds
+        eyeClosureCheckEnabled = Defaults.eyeClosureCheckEnabled
+        perclosThresholdPercent = Defaults.perclosThresholdPercent
+        perclosWindowSeconds = Defaults.perclosWindowSeconds
+        eyeClosedRatioPercent = Defaults.eyeClosedRatioPercent
+        longClosureSeconds = Defaults.longClosureSeconds
         faceLostWarningSeconds = Defaults.faceLostWarningSeconds
         facePaddingPercent = Defaults.facePaddingPercent
-        placeholderSimulation = Defaults.placeholderSimulation
+        modelTestMode = Defaults.modelTestMode
     }
 }

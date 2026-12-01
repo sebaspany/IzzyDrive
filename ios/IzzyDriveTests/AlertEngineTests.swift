@@ -4,7 +4,7 @@ import XCTest
 final class AlertEngineTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_000)
 
-    private func feed(_ engine: inout AlertEngine, _ label: DrowsinessClass, count: Int, from start: Date, step: TimeInterval = 0.2) -> Date {
+    private func feed(_ engine: inout AlertEngine, _ label: DrowsinessClass, count: Int, from start: Date, step: TimeInterval = 0.25) -> Date {
         var now = start
         for _ in 0..<count {
             engine.ingest(label, at: now)
@@ -13,20 +13,20 @@ final class AlertEngineTests: XCTestCase {
         return now
     }
 
-    func testStage1AfterConsecutiveDrowsyFrames() {
+    func testStage1AfterSustainedDrowsySeconds() {
         var engine = AlertEngine()
-        var now = feed(&engine, .drowsy, count: 4, from: t0)
-        XCTAssertEqual(engine.stage, .none)
+        var now = feed(&engine, .drowsy, count: 12, from: t0)
+        XCTAssertEqual(engine.stage, .none, "2.75 s of drowsy is not enough")
         now = feed(&engine, .alert, count: 1, from: now)
-        now = feed(&engine, .drowsy, count: 4, from: now)
-        XCTAssertEqual(engine.stage, .none, "streak must be consecutive")
+        now = feed(&engine, .drowsy, count: 12, from: now)
+        XCTAssertEqual(engine.stage, .none, "the drowsy run must be uninterrupted")
         _ = feed(&engine, .drowsy, count: 1, from: now)
         XCTAssertEqual(engine.stage, .stage1)
     }
 
     func testEscalatesToStage2ThenStage3() {
         var engine = AlertEngine()
-        var now = feed(&engine, .drowsy, count: 5, from: t0)
+        var now = feed(&engine, .drowsy, count: 13, from: t0)
         XCTAssertEqual(engine.stage, .stage1)
         now = feed(&engine, .drowsy, count: 30, from: now)
         XCTAssertEqual(engine.stage, .stage2)
@@ -39,8 +39,8 @@ final class AlertEngineTests: XCTestCase {
         var engine = AlertEngine()
         var now = feed(&engine, .drowsy, count: 40, from: t0)
         XCTAssertEqual(engine.stage, .stage2)
-        now = feed(&engine, .lowVigilant, count: 3, from: now)
-        now = feed(&engine, .alert, count: 2, from: now)
+        now = feed(&engine, .lowVigilant, count: 6, from: now)
+        now = feed(&engine, .alert, count: 6, from: now)
         XCTAssertEqual(engine.stage, .stage2)
         _ = feed(&engine, .alert, count: 1, from: now)
         XCTAssertEqual(engine.stage, .none)
@@ -63,7 +63,7 @@ final class AlertEngineTests: XCTestCase {
 
     func testPauseClearsStage1And2() {
         var engine = AlertEngine()
-        _ = feed(&engine, .drowsy, count: 5, from: t0)
+        _ = feed(&engine, .drowsy, count: 13, from: t0)
         XCTAssertEqual(engine.stage, .stage1)
         engine.pauseInference()
         XCTAssertEqual(engine.stage, .none)
@@ -71,7 +71,7 @@ final class AlertEngineTests: XCTestCase {
     }
 
     func testBufferIsBounded() {
-        var engine = AlertEngine(config: AlertConfig(bufferSize: 6, stage1DrowsyFrames: 3, recoveryFrames: 3))
+        var engine = AlertEngine(config: AlertConfig(bufferSize: 6, stage1DrowsySeconds: 1, recoverySeconds: 1))
         _ = feed(&engine, .alert, count: 20, from: t0)
         XCTAssertEqual(engine.buffer.count, 6)
     }
@@ -92,7 +92,7 @@ final class AlertEngineTests: XCTestCase {
 
     func testCheckInReplyKeepsDrowsyStage1() {
         var engine = AlertEngine()
-        _ = feed(&engine, .drowsy, count: 5, from: t0)
+        _ = feed(&engine, .drowsy, count: 13, from: t0)
         XCTAssertEqual(engine.stage, .stage1)
         engine.releaseHeldStage1()
         XCTAssertEqual(engine.stage, .stage1)
@@ -115,7 +115,7 @@ final class AlertEngineTests: XCTestCase {
         engine.forceStage1(at: t0)
         var now = feed(&engine, .drowsy, count: 40, from: t0)
         XCTAssertEqual(engine.stage, .stage2)
-        now = feed(&engine, .alert, count: 10, from: now)
+        now = feed(&engine, .alert, count: 14, from: now)
         XCTAssertEqual(engine.stage, .stage1)
         _ = feed(&engine, .drowsy, count: 40, from: now)
         XCTAssertEqual(engine.stage, .stage2)
@@ -127,9 +127,9 @@ final class AlertEngineTests: XCTestCase {
 
     func testMissedCheckInDuringDrowsyStage1IsHeld() {
         var engine = AlertEngine()
-        let now = feed(&engine, .drowsy, count: 5, from: t0)
+        let now = feed(&engine, .drowsy, count: 13, from: t0)
         engine.forceStage1(at: now)
-        _ = feed(&engine, .alert, count: 10, from: now)
+        _ = feed(&engine, .alert, count: 14, from: now)
         XCTAssertEqual(engine.stage, .stage1)
     }
 
@@ -146,12 +146,12 @@ final class AlertEngineTests: XCTestCase {
 
     func testCheckInReplyDuringDrowsyStage1KeepsWarning() {
         var engine = AlertEngine()
-        let now = feed(&engine, .drowsy, count: 5, from: t0)
+        let now = feed(&engine, .drowsy, count: 13, from: t0)
         engine.forceStage1(at: now)
-        engine.releaseHeldStage1()
+        engine.releaseHeldStage1(at: now)
         XCTAssertEqual(engine.stage, .stage1)
         XCTAssertFalse(engine.isStage1Held)
-        _ = feed(&engine, .alert, count: 6, from: now)
+        _ = feed(&engine, .alert, count: 13, from: now)
         XCTAssertEqual(engine.stage, .none)
     }
 
@@ -166,5 +166,14 @@ final class AlertEngineTests: XCTestCase {
         XCTAssertTrue(engine.isDrowsyDominant)
         engine.releaseHeldStage1(at: now)
         XCTAssertEqual(engine.stage, .none)
+    }
+
+    func testIsolatedAlertFrameDoesNotClearStage1() {
+        var engine = AlertEngine()
+        var now = feed(&engine, .drowsy, count: 13, from: t0)
+        now = feed(&engine, .alert, count: 1, from: now)
+        now = feed(&engine, .drowsy, count: 2, from: now)
+        XCTAssertEqual(engine.stage, .stage1)
+        XCTAssertGreaterThan(now, t0)
     }
 }

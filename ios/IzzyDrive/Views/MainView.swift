@@ -8,36 +8,38 @@ struct MainView: View {
     @State private var showSettings = false
 
     var body: some View {
-        NavigationView {
+        GeometryReader { geometry in
             ZStack {
                 Theme.background.ignoresSafeArea()
-                ScrollView {
-                    VStack(spacing: 24) {
-                        header
-                        safetyNote
-                        startButton
-                            .padding(.vertical, 12)
-                        stats
-                        warnings
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        AppHeader(topInset: geometry.safeAreaInsets.top, sceneHeight: 300) { showSettings = true }
+                        VStack(spacing: 12) {
+                            SafetyNoteCard()
+                            PrivacyCard()
+                            if battery.isLow { BatteryLowBadge() }
+                            if location.isDenied { locationBanner }
+                            startButton
+                                .padding(.top, 10)
+                            Label("Begin real-time drowsiness detection.", systemImage: "faceid")
+                                .font(.subheadline)
+                                .foregroundColor(Theme.ink)
+                            stats
+                            Label(speedGateNote, systemImage: "info.circle")
+                                .font(.caption)
+                                .foregroundColor(Theme.secondaryText)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.top, -64)
+                        FooterScene()
+                            .padding(.top, -20)
                     }
-                    .padding(20)
+                    .padding(.bottom, geometry.safeAreaInsets.bottom)
                 }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape.fill")
-                            .font(.title3)
-                            .foregroundColor(Theme.accent)
-                    }
-                    .accessibilityLabel("Settings")
-                }
+                .ignoresSafeArea(edges: [.top, .bottom])
             }
         }
-        .navigationViewStyle(.stack)
         .sheet(isPresented: $showSettings) {
             SettingsView()
                 .environmentObject(settings)
@@ -56,58 +58,25 @@ struct MainView: View {
         .onAppear { location.start() }
     }
 
-    private var header: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "eye.fill")
-                .font(.system(size: 34, weight: .semibold))
-                .foregroundColor(Theme.accent)
-            Text("IzzyDrive")
-                .font(.system(size: 36, weight: .bold, design: .rounded))
-                .foregroundColor(.white)
-            Text("On-device driver vigilance monitor")
-                .font(.subheadline)
-                .foregroundColor(Theme.secondaryText)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 8)
-    }
-
-    private var safetyNote: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.shield.fill")
-                .font(.title3)
-                .foregroundColor(Theme.caution)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Supplement, not a substitute for rest")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundColor(.white)
-                Text("If you feel tired, pull over somewhere safe. Mount the phone so the front camera sees your face.")
-                    .font(.caption)
-                    .foregroundColor(Theme.secondaryText)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background(Theme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
     private var startButton: some View {
         Button {
             monitor.start()
         } label: {
             VStack(spacing: 10) {
                 Image(systemName: "play.fill")
-                    .font(.system(size: 44, weight: .bold))
+                    .font(.system(size: 48, weight: .bold))
+                    .foregroundColor(Theme.ink)
                 Text("Start Monitoring")
                     .font(.title3.weight(.bold))
+                    .foregroundColor(Theme.ink)
             }
-            .foregroundColor(.black)
-            .frame(width: 210, height: 210)
+            .frame(width: 200, height: 200)
             .background(
                 Circle()
-                    .fill(Theme.accent)
-                    .shadow(color: Theme.accent.opacity(0.45), radius: 24)
+                    .fill(RadialGradient(colors: [Theme.accentLight, Theme.accent],
+                                         center: .center, startRadius: 10, endRadius: 110))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 6))
+                    .shadow(color: Theme.accent.opacity(0.45), radius: 22, y: 6)
             )
         }
         .buttonStyle(.plain)
@@ -123,44 +92,28 @@ struct MainView: View {
                 symbol: "speedometer"
             )
             StatTile(
-                title: monitor.lastSessionDuration > 0 ? "Last session" : "Session",
+                title: "Last Session",
                 value: Formatting.duration(monitor.lastSessionDuration),
                 symbol: "timer"
-            )
-            StatTile(
-                title: "Battery",
-                value: battery.percentText,
-                symbol: battery.symbolName,
-                tint: battery.isLow ? Theme.danger : .white
             )
         }
     }
 
-    @ViewBuilder
-    private var warnings: some View {
-        VStack(spacing: 10) {
-            if battery.isLow {
-                StatusBanner(
-                    symbol: "battery.25",
-                    title: "Battery at \(battery.percentText)",
-                    detail: battery.isCharging ? "Charging" : "Connect a charger before a long drive",
-                    tint: Theme.danger
-                )
-            }
-            if location.isDenied {
-                StatusBanner(
-                    symbol: "location.slash.fill",
-                    title: "Location access is off",
-                    detail: settings.speedGateEnabled
-                        ? "Speed gate can't run. Enable location in Settings or turn the speed gate off."
-                        : "Speed readouts are unavailable.",
-                    tint: Theme.caution
-                )
-            }
-            Text("Inference pauses below \(Formatting.threshold(settings.speedThresholdMph, metric: settings.useMetricUnits))"
-                 + (settings.speedGateEnabled ? "" : " (speed gate off)"))
-                .font(.caption)
-                .foregroundColor(Theme.secondaryText)
-        }
+    private var locationBanner: some View {
+        StatusBanner(
+            symbol: "location.slash.fill",
+            title: "Location access is off",
+            detail: settings.speedGateEnabled
+                ? "Speed gate can't run. Enable location in Settings or turn the speed gate off."
+                : "Speed readouts are unavailable.",
+            tint: Theme.caution
+        )
+    }
+
+    private var speedGateNote: String {
+        let threshold = Formatting.threshold(settings.speedThresholdMph, metric: settings.useMetricUnits)
+        return settings.speedGateEnabled
+            ? "Inference pauses below \(threshold)."
+            : "Speed gate off – inference runs at any speed."
     }
 }

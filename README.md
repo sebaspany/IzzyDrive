@@ -53,7 +53,12 @@ Run with `--help` for all options.
 python training/train.py
 ```
 
-- Reads `data/frames/labels.csv` (override with `--data`), 80/20 stratified train/val split.
+- Reads `data/frames/labels.csv` (override with `--data`) and splits 80/20 **by participant**
+  (`Folder1_part1/01_0.mp4` → participant `Folder1/01`), so no person appears in both train and val.
+  A random frame-level split leaks each person's videos into validation and inflates accuracy
+  (the model learns faces and rooms, not drowsiness); expect a lower but honest score.
+- Training images get random 85–100% crops (plus flips and colour jitter) so the model tolerates
+  small face-box differences between data-prep and the app.
 - MobileNetV3-Small (ImageNet weights) with a frozen backbone and a single `nn.Linear` 3-class head;
   class-weighted cross-entropy, Adam `lr=1e-4`, batch size 32, up to 10 epochs, early stopping after
   3 epochs without validation-loss improvement.
@@ -70,8 +75,8 @@ python training/train.py
 ## 3. Run on iPhone
 
 Open `ios/IzzyDrive.xcodeproj` in Xcode 15+. With `models/IzzyDrive.mlmodel` in place, the build
-compiles it into the app; then replace the placeholder
-`runDrowsinessModel(image:)` as described in [`ios/README.md`](ios/README.md).
+compiles it into the app and `runDrowsinessModel(image:)` runs it on-device; see
+[`ios/README.md`](ios/README.md).
 
 ## Notes
 
