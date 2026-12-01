@@ -100,16 +100,19 @@ def build_model(num_classes: int, pretrained: bool = True) -> nn.Module:
 
 
 def subject_id(source_clip: str) -> str:
-    """Participant key for a clip, e.g. "Folder1_part1/01_0.mp4" -> "Folder1/01".
+    """Participant key for a clip: "Folder1_part1/01_0.mp4" and "Fold1_part2/01/10.mp4" -> "Folder1/01" / "Fold1/01".
 
     UTA-RLDD records the alert / low_vigilant / drowsy videos of each participant separately; all of
     them must land on the same side of the train/val split, or validation measures how well the
     model recognises people and rooms rather than drowsiness.
     """
     path = Path(source_clip)
-    person = path.stem.rsplit("_", 1)[0]
-    fold = path.parent.name.split("_part")[0] if path.parent.name else ""
-    return f"{fold}/{person}" if fold else person
+    stem_person, sep, _ = path.stem.rpartition("_")
+    # "01_10.mp4" names the person in the filename; nested "01/10.mp4" names them in the folder.
+    person = stem_person if sep and stem_person else path.parent.name
+    folds = [part.split("_part")[0] for part in path.parts[:-1] if part.lower().startswith("fold")]
+    fold = folds[0] if folds else ""
+    return f"{fold}/{person}" if fold and fold != person else person
 
 
 def load_labels(labels_path: Path, data_dir: Path) -> pd.DataFrame:
