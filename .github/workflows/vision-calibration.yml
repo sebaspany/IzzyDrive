@@ -1,0 +1,20 @@
+name: Vision calibration
+on:
+  push:
+    branches: ["devin/*-calib-measure"]
+jobs:
+  measure:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+      - name: Download LFW
+        run: curl -sSL -o lfw.tgz https://ndownloader.figshare.com/files/5976018 && tar xzf lfw.tgz
+      - name: Vision boxes
+        run: swift tools/vision_boxes.swift lfw 3000 > vision_boxes.csv && head -3 vision_boxes.csv && wc -l vision_boxes.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vision-boxes
+          path: vision_boxes.csv
