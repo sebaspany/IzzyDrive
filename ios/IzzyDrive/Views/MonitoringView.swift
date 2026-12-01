@@ -227,8 +227,7 @@ struct MonitoringView: View {
                 Label("Inference paused", systemImage: "pause.fill")
                     .font(.title3.weight(.bold))
                     .foregroundColor(Theme.secondaryText)
-            } else if let analysis = monitor.latestAnalysis {
-                let prediction = analysis.prediction
+            } else if let prediction = monitor.smoothedPrediction {
                 HStack {
                     Image(systemName: prediction.label.symbolName)
                         .font(.title2.weight(.semibold))
@@ -243,6 +242,11 @@ struct MonitoringView: View {
                         .foregroundColor(Theme.ink)
                 }
                 ConfidenceBar(value: Double(prediction.confidence))
+                if settings.eyeClosureCheckEnabled {
+                    Label(eyeStatusText, systemImage: monitor.eyesMeasured ? "eye.fill" : "eye.slash")
+                        .font(.footnote)
+                        .foregroundColor(Theme.secondaryText)
+                }
                 Label {
                     Text(prediction.label.advice).foregroundColor(Theme.ink)
                 } icon: {
@@ -258,6 +262,12 @@ struct MonitoringView: View {
         }
         .padding(16)
         .card()
+    }
+
+    private var eyeStatusText: String {
+        guard monitor.eyesMeasured else { return "Eyes not measurable – model only" }
+        guard let perclos = monitor.perclos else { return "Learning your normal eye opening…" }
+        return "Eyes closed \(Int((perclos * 100).rounded()))% of the last \(settings.perclosWindowSeconds) s"
     }
 
     // MARK: - Pause / stop

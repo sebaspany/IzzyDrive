@@ -101,15 +101,31 @@ To retrain, replace `models/IzzyDrive.mlmodel` and rebuild; no code changes are 
 2. Buffers are rotated to portrait and **not mirrored**, so Vision can use orientation `.up` and the
    crop is the real (camera-view) face. Only the on-screen preview layer is mirrored (selfie view);
    `FaceBoxOverlay` mirrors the boxes to line up with it.
-3. Frames are throttled to *Frames analysed per second* (default 5).
+3. Frames are throttled to *Frames analysed per second* (default 4).
 4. `VNDetectFaceRectanglesRequest` finds faces. With several faces, `FaceSelection` keeps the face it
    tracked last (overlap ≥ 0.3), else picks the largest, most centred one. The tracked face gets a
    solid box and a “Tracking” tag; others are dashed.
-5. The tracked face is padded by 20% on each side and cropped. With no face (sunglasses, looking
+5. The Vision box is first adjusted to match the MediaPipe box used in `data-prep` (4.4% smaller,
+   centre 1.6% of its height lower; median of 2,562 LFW photos measured with both detectors). It is
+   then padded by 20% on each side and cropped. With no face (sunglasses, looking
    down, dark cabin), the full frame is used. After 2.5 s without a face, a soft “Face not detected”
    warning appears.
-6. The crop goes to `runDrowsinessModel(image:)` on the video queue; the result is shown as the
-   state + confidence bar and added to the rolling buffer.
+6. `VNDetectFaceLandmarksRequest` measures eye openness (height / width of each eye outline) on the
+   tracked face. Nothing is measured without a face, or when Vision finds no eye landmarks.
+7. The crop goes to `runDrowsinessModel(image:)`, which returns all three class probabilities.
+
+### Smoothing and eye closure (`Models/SignalFilters.swift`)
+
+- **Smoothing:** `PredictionSmoother` averages the probabilities over the last 3 s (Settings →
+  Advanced). The status card and the alert engine use this average, not the latest frame.
+- **Eye closure (PERCLOS):** `EyeClosureTracker` learns the driver's normal eye opening (90th
+  percentile over the last 60 s) and marks the eyes closed below 50% of it. PERCLOS is the share of
+  the last 30 s with closed eyes. It is unknown until there is a baseline, or when fewer than half of
+  the frames had measurable eyes (sunglasses, looking away); unknown never counts as open.
+- **Combining (`DrowsinessEvidence`):** with *Confirm with eye closure* on (default), a smoothed
+  `drowsy` counts only if PERCLOS ≥ 30%; otherwise it becomes `low_vigilant`. Eyes closed for 2 s
+  count as `drowsy` on their own. When PERCLOS is unknown the model is used alone. Turn the check
+  off in Settings to compare against the model alone.
 
 ### Speed gate (`Services/LocationService.swift`)
 
@@ -121,15 +137,15 @@ Settings for testing.
 
 ### Three-stage alerts (`Models/AlertEngine.swift`)
 
-The engine keeps the last 8 predictions (5–10, configurable).
+The engine keeps the last 10 combined labels (configurable) and times uninterrupted runs.
 
 | Stage | Trigger (defaults) | What happens | Dismissal |
 | --- | --- | --- | --- |
-| 1 | 5 consecutive `drowsy` predictions | Pulsing amber border + short chime + haptic | Automatic after 6 consecutive non-drowsy predictions |
+| 1 | `drowsy` without interruption for 3 s | Pulsing amber border + short chime + haptic | Automatic after 3 s without `drowsy` |
 | 2 | Still in Stage 1 after 6 s with at least half the buffer `drowsy` | Full-screen red flash + louder repeating tone | Automatic, same rule |
 | 3 | Still in Stage 2 after 8 s with at least half the buffer `drowsy` | Solid red screen + urgent repeating alarm | **Only** by tapping the screen or saying “I’m awake” |
 
-All thresholds are in Settings → *Detection & alert stages*. Tones are synthesised with
+The main Settings list has the speed gate, alerts, check-ins and the eye-closure check; every timing and threshold is under Settings → *Advanced*. Tones are synthesised with
 `AVAudioEngine`, so there are no audio assets.
 
 ### Check-ins, battery, background

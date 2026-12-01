@@ -35,6 +35,21 @@ enum FaceSelection {
         return union > 0 ? intersectionArea / union : 0
     }
 
+    /// Median MediaPipe BlazeFace box relative to the Vision box for the same face, measured on 2,562
+    /// LFW photos (tools/vision_boxes.swift on macOS vs data-prep's detector): BlazeFace is 4.4% smaller
+    /// and its centre sits 1.6% of the box height lower. Median IoU between the two is already 0.80.
+    static let trainingBoxScale: CGFloat = 0.956
+    static let trainingBoxCenterDown: CGFloat = 0.016
+
+    /// Maps a Vision-normalized face box (bottom-left origin) to the box data-prep would have used.
+    static func trainingAlignedBox(_ box: CGRect) -> CGRect {
+        let width = box.width * trainingBoxScale
+        let height = box.height * trainingBoxScale
+        let centerX = box.midX
+        let centerY = box.midY - box.height * trainingBoxCenterDown // "down" is -y with a bottom-left origin
+        return CGRect(x: centerX - width / 2, y: centerY - height / 2, width: width, height: height)
+    }
+
     /// Pixel rect of a padded face crop, clamped to the image. Matches data-prep's crop:
     /// `padding` of the box size is added on each side.
     static func paddedCropRect(for normalizedBox: CGRect, imageSize: CGSize, padding: CGFloat) -> CGRect? {

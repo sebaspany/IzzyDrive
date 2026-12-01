@@ -18,6 +18,22 @@ enum DrowsinessClass: String, CaseIterable, Codable {
 
 struct DrowsinessPrediction: Equatable {
     let label: DrowsinessClass
+    /// Probability of each class, 0...1.
+    let probabilities: [DrowsinessClass: Float]
+
     /// Probability of `label`, 0...1.
-    let confidence: Float
+    var confidence: Float { probabilities[label] ?? 0 }
+
+    init(label: DrowsinessClass, probabilities: [DrowsinessClass: Float]) {
+        self.label = label
+        self.probabilities = probabilities
+    }
+
+    /// Only the top class is known: the remaining probability is split evenly between the others.
+    init(label: DrowsinessClass, confidence: Float) {
+        var probabilities: [DrowsinessClass: Float] = [:]
+        let rest = (1 - confidence) / Float(DrowsinessClass.allCases.count - 1)
+        for other in DrowsinessClass.allCases { probabilities[other] = other == label ? confidence : rest }
+        self.init(label: label, probabilities: probabilities)
+    }
 }

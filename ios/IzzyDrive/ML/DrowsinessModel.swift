@@ -43,11 +43,15 @@ func runDrowsinessModel(image: CGImage) -> DrowsinessPrediction {
     } catch {
         return DrowsinessPrediction(label: .alert, confidence: 0)
     }
-    guard let top = (request.results as? [VNClassificationObservation])?.first,
-          let label = DrowsinessClass(rawValue: top.identifier) else {
+    let observations = request.results as? [VNClassificationObservation] ?? []
+    var probabilities: [DrowsinessClass: Float] = [:]
+    for observation in observations {
+        if let label = DrowsinessClass(rawValue: observation.identifier) { probabilities[label] = observation.confidence }
+    }
+    guard let top = observations.first, let label = DrowsinessClass(rawValue: top.identifier) else {
         return DrowsinessPrediction(label: .alert, confidence: 0)
     }
-    return DrowsinessPrediction(label: label, confidence: top.confidence)
+    return DrowsinessPrediction(label: label, probabilities: probabilities)
 }
 
 /// Developer override for the model output, so the alert stages can be exercised while parked.
